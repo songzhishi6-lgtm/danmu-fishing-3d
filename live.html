@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>弹幕野钓 V4.0 · fish-kit 电影级 3D 直播间</title>
+  <link rel="stylesheet" href="live.css?v=14" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- 窗外极低调工具条（不进入 9:16 推流画面，OBS 模式下自动隐藏） -->
+  <div class="outer-controls" id="outer-controls">
+    <button type="button" id="btn-drawer-toggle" aria-expanded="false">🎛️ 导播参数</button>
+    <button type="button" id="btn-obs-mode">🎥 OBS 纯净底图 (S)</button>
+    <a href="index.html?v=6" class="outer-link">旧版后台</a>
+  </div>
+
+  <!-- 窗外可收起「导播参数」侧边抽屉（不遮挡 9:16 推流画面） -->
+  <aside class="director-drawer" id="director-drawer" hidden aria-label="导播参数控制面板">
+    <div class="dd-head">
+      <div>
+        <strong>🎛️ V4 导播控制台</strong>
+        <small>不进入 9:16 推流画面</small>
+      </div>
+      <button type="button" class="dd-close" id="btn-drawer-close" aria-label="收起面板">×</button>
+    </div>
+
+    <section class="dd-section">
+      <h3>水域鱼库（默认贵州淡水）</h3>
+      <div class="dd-cam-grid">
+        <button type="button" class="dd-chip active" data-realm="freshwater">🏞️ 淡水7种</button>
+        <button type="button" class="dd-chip" data-realm="marine">🌊 海洋20种</button>
+        <button type="button" class="dd-chip" data-realm="all">✨ 全部27种</button>
+      </div>
+    </section>
+
+    <section class="dd-section">
+      <h3>机位切换与转场</h3>
+      <div class="dd-cam-grid">
+        <button type="button" class="dd-chip" data-cam="aerial">🗺️ 全景选位</button>
+        <button type="button" class="dd-chip active" data-cam="underwater">🌊 水下4钩PK</button>
+        <button type="button" class="dd-chip" data-cam="climax">🔥 巨物特写</button>
+      </div>
+      <button type="button" class="dd-toggle active" id="btn-auto-director" aria-pressed="true">🎥 自动导播推镜：开</button>
+    </section>
+
+    <section class="dd-section">
+      <h3>快捷演播触发</h3>
+      <div class="dd-btn-stack">
+        <button type="button" class="dd-action gold" id="btn-demo-giant">🎣 触发巨物咬钩（验证鱼嘴挂线）</button>
+        <button type="button" class="dd-action pink" id="btn-demo-breach">✨ 金竿特效 · 破水聚光</button>
+        <button type="button" class="dd-action" id="btn-demo-crayfish">🦞 投放 3D 闹窝小龙虾</button>
+        <button type="button" class="dd-action" id="btn-pop-base-pip">📹 基地实拍弹窗 12s</button>
+      </div>
+      <div class="dd-cam-grid" style="margin-block-start:0.12rem;">
+        <button type="button" class="dd-chip active" data-base-src="assets/base-worms.mp4" data-base-label="贵州基地 · 鲜活红蚯蚓">红蚯蚓</button>
+        <button type="button" class="dd-chip" data-base-src="assets/base-beds.mp4" data-base-label="贵州基地 · 大棚蚯蚓床">大棚床</button>
+        <button type="button" class="dd-chip" data-base-src="assets/base-spray.mp4" data-base-label="贵州基地 · 自动喷淋">自动喷淋</button>
+      </div>
+      <button type="button" class="dd-toggle active" id="btn-sound-toggle" aria-pressed="true">🔊 拟真音效：开</button>
+    </section>
+
+    <section class="dd-section">
+      <h3>实时生态物理参数</h3>
+      <label class="dd-slider">
+        <div><span>鱼咬钩概率</span><strong id="val-bite-prob">65%</strong></div>
+        <input type="range" id="range-bite-prob" min="15" max="100" step="5" value="65" />
+      </label>
+      <label class="dd-slider">
+        <div><span>3D 鱼群数量</span><strong id="val-fish-density">14 条</strong></div>
+        <input type="range" id="range-fish-density" min="6" max="26" step="1" value="14" />
+      </label>
+      <label class="dd-slider">
+        <div><span>平均体重倍率</span><strong id="val-weight-mult">1.0x</strong></div>
+        <input type="range" id="range-weight-mult" min="0.5" max="2.4" step="0.1" value="1.0" />
+      </label>
+      <label class="dd-slider">
+        <div><span>游动速率</span><strong id="val-fish-speed">1.0x</strong></div>
+        <input type="range" id="range-fish-speed" min="0.4" max="2.4" step="0.1" value="1.0" />
+      </label>
+      <label class="dd-slider">
+        <div><span>鱼饵吸引力</span><strong id="val-bait-attract">1.3x</strong></div>
+        <input type="range" id="range-bait-attract" min="0.5" max="3.0" step="0.1" value="1.3" />
+      </label>
+    </section>
+
+    <section class="dd-section">
+      <h3>广告冠名与实景视频底图</h3>
+      <input type="text" class="dd-input" id="input-brand-text" value="贵州源头基地 · 红蚯蚓饵料" maxlength="20" aria-label="品牌冠名文案" />
+      <label class="dd-upload">
+        <span>🎬 上传 Seedance 9:16 MP4 背景</span>
+        <input type="file" id="input-scene-video" accept="video/*" />
+      </label>
+      <button type="button" class="dd-link-btn" id="btn-clear-video" hidden>恢复默认深海光影背景</button>
+    </section>
+
+    <section class="dd-section">
+      <h3>抖音弹幕 WebSocket 桥接</h3>
+      <div class="dd-ws-row">
+        <input type="text" class="dd-input" id="input-ws-url" placeholder="ws://127.0.0.1:9001/douyin" aria-label="弹幕 WebSocket 地址" />
+        <button type="button" class="dd-chip" id="btn-ws-toggle">连接</button>
+      </div>
+      <small class="dd-ws-status" id="ws-status-text">Mock 模拟中（本地零外网）</small>
+    </section>
+
+    <div class="dd-perf">
+      <span>FPS: <strong id="perf-fps">60</strong></span>
+      <span>DC: <strong id="perf-calls">0</strong></span>
+      <span>fish-kit CC0</span>
+    </div>
+  </aside>
+
+  <!-- 9:16 真实抖音手机直播间视口 -->
+  <main class="phone-viewport" id="phone-viewport" aria-label="抖音观众视角 9:16 直播画面">
+    <!-- 层1：电影级深海光影背景画布 -->
+    <canvas id="bg-canvas" width="540" height="960"></canvas>
+    <video id="scene-video" class="scene-video" autoplay loop muted playsinline hidden></video>
+
+    <!-- 层2：Three.js r187 + fish-kit 着色器真 3D 鱼群与鱼嘴挂线 -->
+    <canvas id="three-canvas"></canvas>
+
+    <!-- 层3：水面上沿极简头像钩标 + 张力条 + 水花烟花 + 飘浮红心 -->
+    <canvas id="fx-canvas" width="540" height="960"></canvas>
+
+    <!-- 加载提示浮层（模型就绪后淡出） -->
+    <div class="loading-pill" id="loading-pill">正在加载 fish-kit 高精 3D 鱼群…</div>
+
+    <!-- 全景选位声呐覆盖层（仅 aerial 机位可见） -->
+    <div class="spot-overlay" id="spot-overlay" hidden>
+      <div class="spot-hint">点击或发送 1~4 选择钓位 · 潜入水下</div>
+      <div id="spot-pins-layer"></div>
+    </div>
+
+    <!-- 推镜转场暗场光晕 -->
+    <div class="cam-flash" id="cam-flash" hidden></div>
+
+    <!-- 抖音原生顶栏（OBS 底图模式下自动隐藏） -->
+    <header class="dy-topbar dy-chrome">
+      <div class="host-capsule">
+        <div class="host-avatar">钓</div>
+        <div class="host-meta">
+          <div class="host-name">贵州深山野钓基地</div>
+          <div class="host-likes" id="host-likes">12.6万本场点赞</div>
+        </div>
+        <button type="button" class="follow-btn" id="btn-follow">关注</button>
+      </div>
+      <div class="top-right-badges">
+        <div class="audience-pill" id="audience-pill">1.8万</div>
+        <button type="button" class="close-circle" aria-label="切换纯净底图" id="btn-obs-quick">×</button>
+      </div>
+    </header>
+
+    <!-- 极简游戏单行顶条 + 可选品牌冠名角标 -->
+    <div class="game-top-bar">
+      <div class="mini-pill king-pill">
+        <span>👑</span>
+        <strong id="king-name">贵州阿强</strong>
+        <span class="gold-num" id="king-weight">68.5斤</span>
+      </div>
+      <div class="mini-pill goal-pill" id="goal-pill">
+        <span id="goal-label">钓满20条开新一轮</span>
+        <strong class="gold-num" id="goal-progress">12/20</strong>
+      </div>
+    </div>
+
+    <div class="brand-chip" id="brand-chip">贵州源头基地 · 红蚯蚓饵料</div>
+
+    <!-- 贵州基地实拍画中画（默认隐藏，钓满 20 条或手动点击时优雅滑出 12s） -->
+    <aside class="base-pip-card" id="base-pip-card" hidden aria-label="贵州源头基地实拍">
+      <video id="base-pip-video" src="assets/base-worms.mp4" autoplay loop muted playsinline></video>
+      <div class="bpc-top">
+        <span class="bpc-dot"></span>
+        <span id="base-pip-label">贵州基地 · 鲜活红蚯蚓</span>
+      </div>
+      <button type="button" class="bpc-close" id="btn-close-pip" aria-label="收起基地画中画">×</button>
+    </aside>
+
+    <!-- 巨物咬钩实时张力条（仅中鱼时优雅出现） -->
+    <div class="tension-wrap" id="tension-wrap" hidden>
+      <div class="tension-head">
+        <span id="tension-label">⚡ 野钓老王 · 巨物咬钩</span>
+        <strong id="tension-pct">48%</strong>
+      </div>
+      <div class="tension-track">
+        <div class="tension-fill" id="tension-fill" style="inline-size: 48%"></div>
+      </div>
+      <div class="tension-sub">点屏幕红心助力降张力防切线 · 娱乐互动</div>
+    </div>
+
+    <!-- 中上部极轻盈动态事件条 -->
+    <div class="toast-zone" aria-live="polite">
+      <div class="win-toast" id="win-toast" hidden>
+        <span id="win-toast-text">🎉 贵州阿强 拉起 52.8斤 镇海巨物！</span>
+      </div>
+    </div>
+
+    <!-- 抖音原生左侧礼物飘条 -->
+    <div class="gift-combo dy-chrome" id="gift-combo" hidden>
+      <div class="gc-avatar" id="gc-avatar">王</div>
+      <div class="gc-text">
+        <strong id="gc-user">野钓老王</strong>
+        <span id="gc-desc">送出 小红花</span>
+      </div>
+      <div class="gc-icon" id="gc-icon">🌸</div>
+      <div class="gc-count" id="gc-count">×1</div>
+    </div>
+
+    <!-- 抖音原生底部互动层（OBS 底图模式下自动隐藏） -->
+    <div class="dy-bottom dy-chrome">
+      <div class="bottom-content-row">
+        <!-- 左下：无黑框透明原生评论流 -->
+        <div class="native-comments" id="native-comments" aria-label="直播间评论"></div>
+
+        <!-- 右下：抖音原生白底讲解商品小卡 -->
+        <div class="native-product-card" id="native-product-card">
+          <button type="button" class="npc-close" id="btn-close-card" aria-label="收起商品卡">×</button>
+          <div class="npc-thumb">
+            <span class="npc-num" id="npc-num">1</span>
+            <span class="npc-thumb-emoji">🪱</span>
+          </div>
+          <div class="npc-info">
+            <div class="npc-title" id="npc-title">贵州大棚红蚯蚓颗粒饵</div>
+            <div class="npc-row">
+              <span class="npc-price" id="npc-price"><small>¥</small>9.9</span>
+              <span class="npc-buy" id="btn-buy-card">抢</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 底部原生操作栏 -->
+      <div class="native-action-bar">
+        <form class="comment-form" id="comment-form">
+          <input type="text" id="comment-input" placeholder="发 1~4 抢钓位/换饵…" maxlength="20" autocomplete="off" />
+        </form>
+        <button type="button" class="icon-btn cart-bag-btn" id="btn-toggle-cart" aria-label="小黄车">
+          <span class="bag-badge" id="bag-badge">3</span>
+          <span>🛍️</span>
+        </button>
+        <button type="button" class="icon-btn gift-open-btn" id="btn-toggle-gifts" aria-label="礼物">🎁</button>
+        <button type="button" class="icon-btn like-heart-btn" id="btn-like" aria-label="点赞">❤️</button>
+      </div>
+    </div>
+
+    <!-- 底部极简抖音礼物抽屉（严守合规：仅虚拟娱乐道具，实物走右下角小黄车） -->
+    <div class="gift-drawer dy-chrome" id="gift-drawer" hidden>
+      <div class="gd-head">
+        <span>虚拟鱼饵互动（仅限娱乐体验，实物请逛小黄车）</span>
+        <button type="button" class="gd-close" id="btn-close-gifts">×</button>
+      </div>
+      <div class="gd-grid">
+        <button type="button" class="gd-item" data-gift="dough">
+          <span class="gd-emoji">👍</span>
+          <strong>玉米面团</strong>
+          <small>免费</small>
+        </button>
+        <button type="button" class="gd-item" data-gift="flower">
+          <span class="gd-emoji">🌸</span>
+          <strong>红蚯蚓</strong>
+          <small>1钻</small>
+        </button>
+        <button type="button" class="gd-item" data-gift="lollipop">
+          <span class="gd-emoji">🍭</span>
+          <strong>打重窝</strong>
+          <small>9钻</small>
+        </button>
+        <button type="button" class="gd-item" data-gift="sunglasses">
+          <span class="gd-emoji">🕶️</span>
+          <strong>金竿特效</strong>
+          <small>50钻</small>
+        </button>
+        <button type="button" class="gd-item" data-gift="crayfish">
+          <span class="gd-emoji">🦞</span>
+          <strong>小龙虾</strong>
+          <small>捣乱</small>
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="live.js?v=16"></script>
+</body>
+</html>
