@@ -797,3 +797,10 @@ body.obs-active .director-drawer { display: none !important; }
 .dd-ws-status { font-size: 0.58rem; color: rgba(164, 224, 240, 0.78); }
 .dd-ws-status.connected { color: #7dffbe; }
 .dd-ws-status.error { color: #ff98a8; }
+
+/* 浏览器要等人碰一下才许出声：没开之前提醒一句，不挡手指 */
+.sound-tip { position: absolute; inset-block-start: calc(var(--u) * 520); inset-inline-start: 50%; translate: -50% 0; z-index: 30; padding: calc(var(--u) * 11) calc(var(--u) * 22); border-radius: 99px; font-size: calc(var(--u) * 19); font-weight: 700; white-space: nowrap; color: #f4fbf8; background: rgba(5, 19, 24, 0.82); border: 1px solid rgba(169, 234, 217, 0.45); pointer-events: none; }
+.sound-tip[hidden] { display: none; }
+
+/* 手机：毛玻璃每帧都要把底下的动态画面重新模糊一遍，太费，改成普通半透明 */
+.on-phone * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }

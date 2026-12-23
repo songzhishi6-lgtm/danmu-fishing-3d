@@ -17,12 +17,18 @@ export class SoundFX {
     this.clips = {}; this.loops = {}; this.last = {}; this.at = {}; this.playing = 0; this.quiet = 0; this.above = false; this.bubT = 4;
   }
 
+  // 浏览器要等观众碰过画面才许出声。鼠标按下就算数，手机要等手指抬起才算，所以几种动作都听着；
+  // 一直听下去：来电话、锁屏会把声音掐断，回来再碰一下就能接上
+  listen() { for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(e, () => this.unlock(), { capture: true, passive: true }); }
+  get on() { return this.ctx?.state === 'running'; }
+
   unlock() {
-    if (this.unlocked && this.ctx?.state === 'running') return;
+    if (this.unlocked && this.on) return;
     try {
+      if (navigator.audioSession) navigator.audioSession.type = 'playback'; // 苹果手机拨到静音时也照常出声，和看视频一样
       const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
       if (!this.ctx) { this.ctx = new AC(); this._wire(); this._load(); }
-      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
       this.unlocked = true;
     } catch { /* 这台机器放不了声音，游戏照常 */ }
   }

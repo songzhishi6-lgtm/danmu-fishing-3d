@@ -4,8 +4,8 @@
  * 这里只管鱼怎么动、镜头放哪、气氛多紧；谁占上风由 match.js 按观众的口令算，画面上的字由 duel-hud.js 负责。
  */
 import * as THREE from 'three';
-import { WATER_Y } from './world/glsl.js?v=30';
-import { Rod } from './world/rod.js?v=30';
+import { WATER_Y } from './world/glsl.js?v=31';
+import { Rod } from './world/rod.js?v=31';
 
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const rnd = (a, b) => a + Math.random() * (b - a);

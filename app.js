@@ -1,5 +1,5 @@
-import { FishStage, FISH_SPECIES, MOTION_LIST, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=30';
-import { SoundFX } from './sound-fx.js?v=30';
+import { FishStage, FISH_SPECIES, MOTION_LIST, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=31';
+import { SoundFX } from './sound-fx.js?v=31';
 
 // ==================== 1. 常量与配置 ====================
 const CAM_META = {
@@ -126,7 +126,7 @@ const state = {
 
 // ==================== 3. Web Audio 音效与合规语音 ====================
 const sfx = new SoundFX();
-for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => sfx.unlock(), { once: true });
+sfx.listen();
 function playSfx(type) { if (type === 'bite') sfx.playBite(); else if (type === 'catch') sfx.playCatch(); else sfx.playSnap(); }
 
 function speakAI(raw) {

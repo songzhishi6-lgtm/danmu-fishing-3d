@@ -1,12 +1,12 @@
-import { FishStage, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=30';
-import { SoundFX } from './sound-fx.js?v=30';
-import { DouyinBridge } from './douyin-bridge.js?v=30';
-import { ViewerFish } from './viewer-fish.js?v=30';
-import { Match } from './match.js?v=30';
-import { Duel } from './duel.js?v=30';
-import { Social } from './fish-social.js?v=30';
-import { DuelHud, BOT, slowWorms } from './duel-hud.js?v=30';
-import { screenName } from './gateway/live-events.js?v=30';
+import { FishStage, BAIT_CONFIG, SPOT_DEFS, PHONE } from './fish-stage.js?v=31';
+import { SoundFX } from './sound-fx.js?v=31';
+import { DouyinBridge } from './douyin-bridge.js?v=31';
+import { ViewerFish } from './viewer-fish.js?v=31';
+import { Match } from './match.js?v=31';
+import { Duel } from './duel.js?v=31';
+import { Social } from './fish-social.js?v=31';
+import { DuelHud, BOT, slowWorms } from './duel-hud.js?v=31';
+import { screenName } from './gateway/live-events.js?v=31';
 
 // 正式开播：live.html?live=1&ws=ws://127.0.0.1:9001/douyin&win=5
 // 关闭一切模拟数据，自动进入纯净画面并连接网关
@@ -77,8 +77,8 @@ const state = {
 // ==================== 3. 初始化 FishStage + SoundFX ====================
 const sfx = new SoundFX();
 if (PROD) sfx.unlock(); // OBS 浏览器源允许自动播放
-window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
-window.addEventListener('keydown', () => sfx.unlock(), { once: true });
+sfx.listen();
+document.documentElement.classList.toggle('on-phone', PHONE);
 
 function showBasePip(seconds = 12) {
   const card = $('base-pip-card');
@@ -569,7 +569,7 @@ function wantBite(v) {
 
 // ==================== 7. 顶层 HUD 浮标与粒子 ====================
 function renderFx() {
-  const R = Math.max(1, stage.ratio || 1); // 文字和画面用同一精度，1080×1920 下不糊
+  const R = Math.max(1, stage.textRatio || 1); // 文字和画面用同一精度，1080×1920 下不糊
   if (fxCanvas.width !== Math.round(W * R)) { fxCanvas.width = Math.round(W * R); fxCanvas.height = Math.round(H * R); }
   fxCtx.setTransform(R, 0, 0, R, 0, 0);
   fxCtx.clearRect(0, 0, W, H);
@@ -946,6 +946,7 @@ function loop(ts) {
     }
   }
 }
+const soundTip = $('sound-tip');
 function frame(ts) {
   const dt = Math.min(0.05, Math.max(0.001, (ts - last) / 1000));
   last = ts;
@@ -1003,6 +1004,7 @@ function frame(ts) {
   state.perfTimer += dt;
   if (state.perfTimer >= 0.4) {
     state.perfTimer = 0;
+    soundTip.hidden = sfx.on || sfx.muted || state.time < 1.2 || (PROD && !PHONE); // 声音还没开：提醒点一下。直播画面里永远不出现
     rollDay();
     const st = stage.getStats();
     $('perf-fps').textContent = String(st.fps);

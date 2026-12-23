@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>弹幕野钓 V4.0 · fish-kit 电影级 3D 直播间</title>
-  <link rel="stylesheet" href="live.css?v=30" />
+  <link rel="stylesheet" href="live.css?v=31" />
   <script type="importmap">
     {
       "imports": {
@@ -19,7 +19,7 @@
   <div class="outer-controls" id="outer-controls">
     <button type="button" id="btn-drawer-toggle" aria-expanded="false">🎛️ 导播参数</button>
     <button type="button" id="btn-obs-mode">🎥 OBS 纯净底图 (S)</button>
-    <a href="index.html?v=30" class="outer-link">旧版后台</a>
+    <a href="index.html?v=31" class="outer-link">旧版后台</a>
   </div>
 
   <!-- 窗外可收起「导播参数」侧边抽屉（不遮挡 9:16 推流画面） -->
@@ -124,6 +124,7 @@
 
   <!-- 9:16 真实抖音手机直播间视口 -->
   <main class="phone-viewport" id="phone-viewport" aria-label="抖音观众视角 9:16 直播画面">
+    <div class="sound-tip" id="sound-tip" role="status" hidden>点一下画面，打开声音</div>
     <!-- 层1：可选的实景视频底图（在导播参数里上传） -->
     <video id="scene-video" class="scene-video" autoplay loop muted playsinline hidden></video>
 
@@ -275,6 +276,6 @@
     </div>
   </main>
 
-  <script type="module" src="live.js?v=30"></script>
+  <script type="module" src="live.js?v=31"></script>
 </body>
 </html>

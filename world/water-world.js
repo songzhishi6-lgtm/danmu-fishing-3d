@@ -1,8 +1,8 @@
 // 水世界：湖底、水草、水体、水面（上下两面）、山湖背景、水花、气泡。鱼的画法不变，只给它加上水纹光斑、水雾和出水后的湿润反光。
 import * as THREE from 'three';
-import { FISH_KEY, FISH_LIGHT, fishSkin } from './fish-skin.js?v=30';
-import { WATER_Y, WATER_GLSL, LAKE_GLSL, NOISE_GLSL, QUAD_VERT } from './glsl.js?v=30';
-import { Post } from './post.js?v=30';
+import { FISH_KEY, FISH_LIGHT, fishSkin } from './fish-skin.js?v=31';
+import { WATER_Y, WATER_GLSL, LAKE_GLSL, NOISE_GLSL, QUAD_VERT } from './glsl.js?v=31';
+import { Post } from './post.js?v=31';
 
 const DIR = './assets/world/';
 const VER = new URL(import.meta.url).search; // 素材跟着代码的版本号走，更新后不会用到浏览器里存的旧图

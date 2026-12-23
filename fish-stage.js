@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { loadFish, createFish, fishStats } from './vendor/fish-kit/fish-kit.js';
-import { WaterWorld, SPOT_X } from './world/water-world.js?v=30';
-import { Tackle } from './world/tackle.js?v=30';
-import { GiftFx } from './world/gift-fx.js?v=30';
-import { WATER_Y as WATER_TOP_Y } from './world/glsl.js?v=30'; // 真实水面高度
+import { WaterWorld, SPOT_X } from './world/water-world.js?v=31';
+import { Tackle } from './world/tackle.js?v=31';
+import { GiftFx } from './world/gift-fx.js?v=31';
+import { WATER_Y as WATER_TOP_Y } from './world/glsl.js?v=31'; // 真实水面高度
 
 // ==================== 1. 全 27 款着色器 3D 鱼种（7 款国产贵州淡水主力 + 20 款 fish-kit 海洋图库） ====================
 export const FISH_SPECIES = [
@@ -131,6 +131,9 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const wrapAngle = (a) => a - Math.round(a / (Math.PI * 2)) * Math.PI * 2; // 归到 -π ~ π，不用循环，数值再离谱也不会卡住
 
 // ==================== 3. FishStage 核心类 ====================
+// 手机：屏幕小、发热快，单独用一档省力的画质。直播软件和电脑不受影响
+export const PHONE = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
+
 export class FishStage {
   // roam：四个钓位分在大地图的四处地形，镜头在它们之间游过去（live.html）；否则四个钩子聚在一起，换钓位时整片水域跟着换（index.html）
   constructor(canvas, callbacks = {}, { roam = false } = {}) {
@@ -182,7 +185,7 @@ export class FishStage {
 
     this._initRenderer();
     this._initLights();
-    this.world = new WaterWorld(this);
+    this.world = new WaterWorld(this); if (PHONE) this.world.post.samples = 2;
     this.tackle = new Tackle(this.world, this.scene, this.pond);
     this.gifts = new GiftFx(this);
     this._initHooks();
@@ -224,7 +227,8 @@ export class FishStage {
   // 按画面真实显示的高度决定渲染精度：直播软件里 1080×1920 就按 1080×1920 渲染，不再糊；太卡会自动降一档
   _fitResolution(force = false) {
     const box = this.canvas.getBoundingClientRect(), shown = box.height > 40 ? (box.height * (window.devicePixelRatio || 1)) / this.H : 1.5;
-    const want = Math.max(0.75, Math.round(Math.max(1, Math.min(2, shown)) * (this.qualityK ?? 1) * 8) / 8);
+    const want = Math.max(0.75, Math.round(Math.max(1, Math.min(PHONE ? 1.375 : 2, shown)) * (this.qualityK ?? 1) * 8) / 8);
+    this.textRatio = PHONE ? Math.max(1, Math.min(1.75, shown)) : want; // 文字层单独算：画面降了，字还是清楚的
     if (!force && want === this._ratio) return;
     this._ratio = this.ratio = want;
     this.renderer.setPixelRatio(want);
@@ -237,9 +241,18 @@ export class FishStage {
     this._fitT = (this._fitT ?? 0) + rawDt;
     if (this._fitT < 1) return;
     this._fitT = 0;
+    if (PHONE) { this._watchPhone(rawDt); this._fitResolution(); return; }
     this._slow = !document.hidden && rawDt < 0.3 && this.fps < 25 ? (this._slow ?? 0) + 1 : 0;
     if (this._slow >= 8 && (this.qualityK ?? 1) > 0.5) { this._slow = 0; this.qualityK = (this.qualityK ?? 1) * 0.8; this.world.quality -= 1; }
     this._fitResolution();
+  }
+  // 手机：连着三秒不到 50 帧就降一档，最多降三档；降了也没变快（省电模式锁 30 帧、手机发烫限速），就退回清楚的那一档，不再折腾
+  _watchPhone(rawDt) {
+    const P = this._ph ??= { slow: 0, step: 0, wait: 6, was: 0, off: false };
+    if (document.hidden || rawDt > 0.3) { P.wait = 4; P.slow = 0; return; } if (P.off || P.wait-- > 0) return;
+    if (P.was) { const better = this.fps > P.was * 1.08; if (!better) { this.qualityK = (this.qualityK ?? 1) / 0.82; P.off = true; return; } P.was = 0; }
+    P.slow = this.fps < 50 ? P.slow + 1 : 0;
+    if (P.slow >= 3 && P.step < 3) { P.slow = 0; P.step++; P.was = this.fps; P.wait = 3; this.qualityK = (this.qualityK ?? 1) * 0.82; if (P.step > 1) this.world.quality -= 1; }
   }
   // ==================== 大地图：镜头在四处地形之间游过去 ====================
   // 画面坐标始终以镜头为中心，动的是地图：一切算在「镜头附近」的东西都不用改
@@ -457,7 +470,7 @@ export class FishStage {
     }
     if (!actor) return null;
 
-    actor.setDetail(spec.tier === 'hero' || spec.tier === 'giant' || spec.tier === 'boss' ? 'high' : 'auto');
+    actor.setDetail(!PHONE && (spec.tier === 'hero' || spec.tier === 'giant' || spec.tier === 'boss') ? 'high' : 'auto');
     actor.setMotion('swim');
 
     const dir = Math.random() < 0.5 ? 1 : -1, hx = home === null ? 0 : this.spotX(home);

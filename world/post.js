@@ -1,6 +1,6 @@
 // 高动态范围渲染 + 光束 + 泛光 + 电影曲线合成
 import * as THREE from 'three';
-import { WATER_GLSL, NOISE_GLSL, QUAD_VERT } from './glsl.js?v=30';
+import { WATER_GLSL, NOISE_GLSL, QUAD_VERT } from './glsl.js?v=31';
 
 export class Post {
   constructor(renderer, uni) {
@@ -86,7 +86,7 @@ export class Post {
     if (this.main?.width === w && this.main?.height === h) return;
     this.freeTargets();
     const HF = THREE.HalfFloatType;
-    this.main = new THREE.WebGLRenderTarget(w, h, { type: HF, samples: 4, depthTexture: new THREE.DepthTexture(w, h) });
+    this.main = new THREE.WebGLRenderTarget(w, h, { type: HF, samples: this.samples ?? 4, depthTexture: new THREE.DepthTexture(w, h) });
     this.shaftT = new THREE.WebGLRenderTarget(w >> 2, h >> 2, { type: HF, depthBuffer: false });
     this.shaftB = new THREE.WebGLRenderTarget(w >> 2, h >> 2, { type: HF, depthBuffer: false });
     let mw = w >> 1, mh = h >> 1;

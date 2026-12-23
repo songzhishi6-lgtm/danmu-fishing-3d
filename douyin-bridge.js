@@ -6,7 +6,7 @@
  *   ({ ready, onShout, onComment, onGift, onLike, onEnter, onFollow, onShare, onStats })
  * - onShout：搏鱼时喊的「拉」「冲」走快车道，返回 true 就不进评论队列；人再多也不漏算、不延迟
  */
-import { normalizeMessage } from './gateway/live-events.js?v=30';
+import { normalizeMessage } from './gateway/live-events.js?v=31';
 
 export class DouyinBridge {
   constructor(adapter, onStatus = () => {}, { production = false } = {}) {

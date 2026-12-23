@@ -3,7 +3,7 @@
  * 鱼的总数不变，只是换主人；三分钟不说话就让给别人。发鱼名换鱼种，发「转圈」「打招呼」「追」「看镜头」鱼会照做，发「去3号」就游去那片水。
  * 没人认领的人机鱼也会互相说两句（chat），话少、字小，不抢观众的。
  */
-import { screenText } from './gateway/live-events.js?v=30';
+import { screenText } from './gateway/live-events.js?v=31';
 
 const FONT = '"PingFang SC","Microsoft YaHei",sans-serif';
 const IDLE = 180, TALK = 4.8, MAX_BUBBLES = 6;

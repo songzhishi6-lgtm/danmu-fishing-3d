@@ -1,8 +1,8 @@
 // 钓具与饵料：J 形钩、铅坠、面团、蚯蚓的湿润质感、鱼线、浮漂、打窝饵料
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { WATER_Y, WATER_GLSL } from './glsl.js?v=30';
-import { L_UNDER, L_AIR, L_MIRROR } from './water-world.js?v=30';
+import { WATER_Y, WATER_GLSL } from './glsl.js?v=31';
+import { L_UNDER, L_AIR, L_MIRROR } from './water-world.js?v=31';
 
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const rnd = (a, b) => a + Math.random() * (b - a);
