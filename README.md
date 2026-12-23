@@ -1,60 +1,80 @@
 # 弹幕野钓 3D（审查版）
 
-竖屏 9:16 的弹幕互动钓鱼直播画面。观众发 1~4 抢钓位，送礼触发虚拟鱼饵或画面特效。纯前端，无构建步骤。
+竖屏 9:16 的弹幕互动钓鱼直播画面。观众发评论、点赞、送礼物，水里的鱼、鱼钩和水面会马上有反应。
+
+- **画面**：纯前端，Three.js，无构建步骤，不请求任何外部网址。
+- **弹幕**：由本机运行的网关转给画面，Node.js 编写，零依赖。
 
 ## 在线页面
 
 | 页面 | 地址 | 说明 |
 |---|---|---|
-| 正式推流页 | https://songzhishi6-lgtm.github.io/danmu-fishing-3d/live.html?live=1 | 不含模拟数据；没接弹幕网关时没有观众，属正常 |
-| 演示页 | https://songzhishi6-lgtm.github.io/danmu-fishing-3d/live.html | 观众和弹幕都是模拟的 |
+| 演示页 | https://songzhishi6-lgtm.github.io/danmu-fishing-3d/live.html | 观众、弹幕和礼物都是模拟的 |
+| 正式推流页 | https://songzhishi6-lgtm.github.io/danmu-fishing-3d/live.html?live=1 | 不含模拟数据；没接弹幕时没有观众，属正常 |
 | 导演控制台 | https://songzhishi6-lgtm.github.io/danmu-fishing-3d/index.html | 旧版后台，数据是模拟的 |
 
-正式推流页的网址参数：`live=1` 正式模式，`ws=` 弹幕网关地址，`goal=` 每轮目标条数（默认 20）。
+在线页面只用来看画面。要试弹幕互动，请下载项目，在自己电脑上运行网关。
+
+## 在本机试弹幕互动
+
+1. 安装 [Node.js](https://nodejs.org) 18 以上。
+2. 下载本仓库，在项目目录运行：
+
+   ```bash
+   node gateway/gateway.mjs
+   ```
+
+3. 用浏览器打开控制面板 `http://127.0.0.1:9001/`，点右上角「打开直播画面」。
+4. 在面板里发评论、送礼物，走的是和真实弹幕一样的通道。
+
+观众指令、OBS 设置、接入抖音的步骤和消息格式见 [gateway/README.md](gateway/README.md)。
+
+画面网址的参数：`live=1` 正式模式，`ws=` 网关地址，`goal=` 每轮目标条数（默认 20）。
 
 ## 主要文件
 
 | 文件 | 作用 |
 |---|---|
 | `live.html` / `live.js` / `live.css` | 推流页：界面、抢位与排队、礼物、榜单、存盘 |
-| `fish-stage.js` | Three.js 场景：鱼群、咬钩与出水、镜头、水面 |
-| `douyin-bridge.js` | 弹幕网关接入：重连、去重、礼物独立队列 |
+| `fish-stage.js` | Three.js 场景：鱼群、咬钩与出水、镜头 |
+| `world/` | 水面、水花、湖底、水草、鱼饵、礼物特效和后期调色 |
+| `viewer-fish.js` | 观众认领的鱼、名字和对话气泡 |
+| `douyin-bridge.js` | 画面接网关：重连、去重、补播、礼物独立队列 |
+| `gateway/` | 弹幕网关：接收、过滤、转发，带控制面板和自动测试 |
 | `sound-fx.js` | 音效 |
 | `index.html` / `app.js` / `styles.css` | 导演控制台 |
-
-## 弹幕网关消息格式
-
-字段是按常见网关假定的，还没有用真实网关验证过：
-
-```json
-{ "type": "comment", "msgId": "1", "nickname": "昵称", "content": "1" }
-{ "type": "like", "msgId": "2", "count": 5 }
-{ "type": "gift", "msgId": "3", "nickname": "昵称", "giftName": "墨镜", "diamondCount": 99, "count": 1 }
-```
 
 ## 审查重点
 
 1. 24 小时挂机稳定性：内存、显存、定时器、断线重连
 2. 礼物是否会丢失、重复或记错人
 3. 抢位、90 秒保护和排队逻辑
-4. 画面文案和付费互动是否符合抖音直播规则
+4. 网关安全：来源校验、签名校验、昵称和评论过滤
+5. 画面文案和付费互动是否符合抖音直播规则
 
 请按 P0 / P1 / P2 列出问题，附文件名和行号，并写明怎样复现。
 
+## 已经测过的部分
+
+都是在一台苹果电脑上用模拟弹幕测的：
+
+- 快进模拟 24 小时：0 错误，内存不增长
+- 144 根金竿（大礼物），中途切换水域 60 次：全部播出，不丢不重
+- 画面关闭期间送的礼物，重新打开后自动补播，再刷新不会重复
+- 零点清空榜单
+- 模拟显卡重置：画面自动刷新恢复，榜单和进度还在
+- 网关自动测试 20 项全部通过：`node --test gateway/test.mjs`
+
 ## 还没有验证的部分
 
-- 真实弹幕网关
-- OBS 真机长时间推流（目前只做过加速模拟 60 分钟）
-- 零点清空榜单
-- 显卡重置后自动恢复
-
-## 本地运行
-
-```bash
-./start.sh
-```
+- 真实抖音直播间：官方推送的签名规则和字段名是凭资料写的，接入前要对照官方文档；「启动推送任务」的调用还没有写
+- OBS 实播
+- 真实时长的 24 小时连续运行
+- Windows 启动脚本 `gateway/start.bat`
 
 ## 第三方组件
 
 - [three.js](vendor/three/LICENSE)：MIT
 - [Fish Kit](vendor/fish-kit/LICENSE.txt)：CC0 1.0
+
+`assets/world/` 里的贴图由本项目自己渲染，没有使用第三方素材。

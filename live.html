@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>弹幕野钓 V4.0 · fish-kit 电影级 3D 直播间</title>
-  <link rel="stylesheet" href="live.css?v=14" />
+  <link rel="stylesheet" href="live.css?v=26" />
   <script type="importmap">
     {
       "imports": {
@@ -47,6 +47,7 @@
         <button type="button" class="dd-chip" data-cam="aerial">🗺️ 全景选位</button>
         <button type="button" class="dd-chip active" data-cam="underwater">🌊 水下4钩PK</button>
         <button type="button" class="dd-chip" data-cam="climax">🔥 巨物特写</button>
+        <button type="button" class="dd-chip" data-cam="firstperson">🎣 岸边看漂</button>
       </div>
       <button type="button" class="dd-toggle active" id="btn-auto-director" aria-pressed="true">🎥 自动导播推镜：开</button>
     </section>
@@ -98,7 +99,7 @@
         <span>🎬 上传 Seedance 9:16 MP4 背景</span>
         <input type="file" id="input-scene-video" accept="video/*" />
       </label>
-      <button type="button" class="dd-link-btn" id="btn-clear-video" hidden>恢复默认深海光影背景</button>
+      <button type="button" class="dd-link-btn" id="btn-clear-video" hidden>恢复默认水下场景</button>
     </section>
 
     <section class="dd-section">
@@ -119,8 +120,7 @@
 
   <!-- 9:16 真实抖音手机直播间视口 -->
   <main class="phone-viewport" id="phone-viewport" aria-label="抖音观众视角 9:16 直播画面">
-    <!-- 层1：电影级深海光影背景画布 -->
-    <canvas id="bg-canvas" width="540" height="960"></canvas>
+    <!-- 层1：可选的实景视频底图（在导播参数里上传） -->
     <video id="scene-video" class="scene-video" autoplay loop muted playsinline hidden></video>
 
     <!-- 层2：Three.js r187 + fish-kit 着色器真 3D 鱼群与鱼嘴挂线 -->
@@ -191,7 +191,7 @@
       <div class="tension-track">
         <div class="tension-fill" id="tension-fill" style="inline-size: 48%"></div>
       </div>
-      <div class="tension-sub">点屏幕红心助力降张力防切线 · 娱乐互动</div>
+      <div class="tension-sub">双击点赞或发「加油」，帮他稳住线 · 娱乐互动</div>
     </div>
 
     <!-- 中上部极轻盈动态事件条 -->
@@ -285,6 +285,6 @@
     </div>
   </main>
 
-  <script type="module" src="live.js?v=16"></script>
+  <script type="module" src="live.js?v=26"></script>
 </body>
 </html>

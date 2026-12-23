@@ -1,0 +1,108 @@
+// 自动测试：node --test test.mjs（会临时占用 9311 ~ 9315 端口）
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { normalizeMessage as N, parseJson, screenText, screenName, isSafeText } from './live-events.js';
+import { pushSignature, isLocalRequest } from './gateway.mjs';
+
+const DIR = path.dirname(fileURLToPath(import.meta.url)), SECRET = 'test-secret', sleep = (t) => new Promise((r) => setTimeout(r, t));
+
+test('自己的简单格式', () => {
+  assert.deepEqual(N('{"type":"comment","msgId":"a1","nickname":"老王","content":" 3 "}'), [{ type: 'comment', id: 'a1', uid: '', nickname: '老王', content: '3' }]);
+  const g = N({ type: 'gift', nickname: '老王', giftName: '小心心', count: 5 })[0]; assert.equal(g.giftType, 'flower'); assert.equal(g.count, 5);
+  assert.equal(N({ type: 'gift', giftName: '没登记过的礼物', diamondCount: 99 })[0].giftType, 'sunglasses');
+  assert.equal(N({ type: 'gift', giftName: '没登记过的礼物', diamondCount: 10 })[0].giftType, 'lollipop');
+  assert.equal(N([{ type: 'enter', nickname: 'a' }, { type: 'follow', nickname: 'b' }]).length, 2);
+});
+test('官方推送格式', () => {
+  const c = N('[{"msg_id":"m1","sec_openid":"o1","content":"锦鲤","avatar_url":"x","nickname":"阿强","timestamp":1}]', 'live_comment')[0];
+  assert.deepEqual([c.type, c.uid, c.nickname, c.content], ['comment', 'o1', '阿强', '锦鲤']);
+  const g = N('[{"msg_id":"m2","sec_openid":"o1","sec_gift_id":"zz","gift_num":3,"gift_value":1500,"nickname":"阿强"}]', 'live_gift')[0];
+  assert.deepEqual([g.type, g.count, g.diamonds, g.giftType], ['gift', 3, 50, 'sunglasses']);
+  assert.equal(N('[{"msg_id":"m3","sec_openid":"o1","like_num":"7","nickname":"阿强"}]', 'live_like')[0].count, 7);
+});
+test('本机采集类格式，19 位编号不丢精度', () => {
+  const pack = (Type, d) => JSON.stringify({ Type, ProcessName: 'x', Data: d });
+  const a = N(pack(1, '{"MsgId":7312345678901234561,"User":{"Nickname":"阿强","SecUid":"s1"},"Content":"1"}'))[0], b = N(pack(1, '{"MsgId":7312345678901234562,"User":{"Nickname":"阿强","SecUid":"s1"},"Content":"1"}'))[0];
+  assert.equal(a.id, '7312345678901234561'); assert.notEqual(a.id, b.id); assert.equal(a.uid, 's1');
+  const gift = (inc, rep) => N(pack(5, `{"MsgId":7312345678901234563,"User":{"Nickname":"阿强"},"GiftId":1,"GiftName":"小心心","GroupId":88,"GiftCount":${inc},"RepeatCount":${rep},"DiamondCount":1,"Combo":true}`));
+  assert.equal(gift(1, 1)[0].count, 1); assert.notEqual(gift(1, 1)[0].id, gift(1, 2)[0].id); assert.equal(gift(0, 2).length, 0);
+  assert.equal(N(pack(2, '{"MsgId":1,"User":{"Nickname":"a"},"Count":12,"Total":99}'))[0].count, 12);
+  assert.deepEqual(N(pack(3, '{"MsgId":2,"User":{"Nickname":"a"}}')).map((e) => e.type), ['enter']); assert.deepEqual(N(pack(4, '{"MsgId":2,"User":{"Nickname":"a"}}')).map((e) => e.type), ['follow']);
+  assert.deepEqual(N(pack(6, '{"OnlineUserCount":120,"TotalUserCount":900}')), [{ type: 'stats', online: 120, total: 900 }]);
+});
+test('坏消息不会让程序出错', () => { for (const x of ['', 'null', '1', '{', '[]', '{}', '{"Type":1,"Data":"{"}', '{"type":"unknown"}', '{"Type":5}', '[[[1]]]', undefined, null, 5]) assert.deepEqual(N(x), []); assert.equal(parseJson('{"a":"12345678901234567890","b":1.5,"c":12345678901234567890}').c, '12345678901234567890'); });
+test('联系方式和引流内容不上屏', () => {
+  for (const t of ['加我微信', '加v聊', 'vx 123', 'www.abc.com', '电话13800138000', '1 3 8 0 0 1 3 8 0 0 0', '看我主页 https://x', 'QQ群', '私信我']) assert.equal(screenText(t), '', t);
+  for (const t of ['这鱼好大', '1', '锦鲤', '哈哈哈', '3斤！', 'wow nice', '520', '我想要vip鱼竿']) assert.notEqual(screenText(t), t === '我想要vip鱼竿' ? 'x' : '', t);
+  assert.equal(screenText('好看[赞][赞]'), '好看'); assert.equal(Array.from(screenText('一'.repeat(40))).length, 18); assert.equal(screenName('加微信abc'), '钓友'); assert.equal(screenName('一二三四五六七八九十'), '一二三四五六七八'); assert.equal(isSafeText('用户9527'), true);
+});
+test('签名算法：固定样例结果不变（样例凭记忆写成，正式接入前请对照官方文档）', () => assert.equal(pushSignature({ 'x-nonce-str': '123456', 'x-timestamp': '456789', 'x-roomid': '268', 'x-msg-type': 'live_gift' }, 'abc123你好', '123abc'), 'PDcKhdlsrKEJif6uMKD2dw=='));
+
+test('控制面板只认本机：伪造 Host、经过转发、别的电脑都不行', () => {
+  const h = { host: '127.0.0.1:9001' };
+  for (const a of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) assert.equal(isLocalRequest(a, h), true, a);
+  for (const a of ['192.168.1.9', '::ffff:10.0.0.2', '203.0.113.5', '', undefined, '1127.0.0.1', '2001:db8::1']) assert.equal(isLocalRequest(a, h), false, String(a));
+  for (const x of [{ host: 'evil.example' }, {}, { ...h, 'x-forwarded-for': '1.2.3.4' }, { ...h, 'x-real-ip': '1.2.3.4' }, { ...h, forwarded: 'for=1.2.3.4' }, { ...h, origin: 'https://evil.example' }]) assert.equal(isLocalRequest('127.0.0.1', x), false, JSON.stringify(x));
+});
+
+const boot = (port, args = [], env = {}) => new Promise((ok) => { const p = spawn(process.execPath, [path.join(DIR, 'gateway.mjs'), '--port', String(port), ...args], { env: { ...process.env, ...env } }); p.stdout.on('data', (d) => { if (String(d).includes('已启动')) ok(p); }); p.stderr.on('data', (d) => process.stderr.write(d)); });
+const req = (port, method, url, { headers = {}, body } = {}) => new Promise((ok, no) => { const r = http.request({ host: '127.0.0.1', port, method, path: url, headers }, (res) => { const c = []; res.on('data', (d) => c.push(d)); res.on('end', () => ok({ status: res.statusCode, headers: res.headers, body: Buffer.concat(c) })); }); r.on('error', no); r.end(body); });
+const sim = (port, m, headers = {}) => req(port, 'POST', '/sim', { headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(m) });
+const listen = (port, bag, opt, query = '') => new Promise((ok, no) => { const w = new WebSocket(`ws://127.0.0.1:${port}/douyin${query}`, opt); w.onopen = () => ok(w); w.onerror = no; w.onmessage = (e) => { const m = N(e.data)[0] ?? JSON.parse(e.data); if (m.type === 'hello') w.hello = m.n; else bag.push(JSON.parse(e.data)); }; });
+
+test('整条链路：上游 → 网关 → 画面', async (t) => {
+  const up = await boot(9312), gw = await boot(9311, ['--upstream', 'ws://127.0.0.1:9312/douyin'], { DOUYIN_PUSH_SECRET: SECRET }); t.after(() => { gw.kill(); up.kill(); });
+  const got = [], page = await listen(9311, got); await sleep(300);
+  await t.test('模拟评论、去重', async () => { await sim(9311, { type: 'comment', msgId: 'x1', nickname: '甲', content: '你好' }); await sim(9311, { type: 'comment', msgId: 'x1', nickname: '甲', content: '你好' }); await sleep(120); assert.equal(got.filter((e) => e.type === 'comment').length, 1); });
+  await t.test('敏感内容打标记，不影响口令', async () => { got.length = 0; await sim(9311, { type: 'comment', nickname: '甲', content: '加我微信' }); await sleep(100); assert.equal(got[0].hide, true); assert.equal(N(got[0])[0].hide, true); // 画面那边解析一遍以后，标记还在
+    got.length = 0; await sim(9311, { type: 'comment', nickname: '专业刷单', content: '招兼职了' }); await sleep(100); assert.deepEqual([got[0].hide, got[0].nickname, got[0].uid], [true, '', '专业刷单']); }); // 屏蔽词表里的词，内容和昵称都管
+  await t.test('点赞合并', async () => { got.length = 0; for (let i = 0; i < 20; i++) await sim(9311, { type: 'like', nickname: '乙', count: 3 }); await sleep(1200); assert.equal(got.reduce((a, e) => a + e.count, 0), 60); assert.ok(got.length <= 3); });
+  await t.test('上游消息能过来', async () => { got.length = 0; await sim(9312, { type: 'gift', msgId: 'u1', nickname: '丙', giftName: '棒棒糖', count: 2 }); await sleep(200); assert.deepEqual([got[0].nickname, got[0].giftType, got[0].count], ['丙', 'lollipop', 2]); });
+  await t.test('官方推送：签名对才收', async () => {
+    got.length = 0; const body = '[{"msg_id":"p1","sec_openid":"o9","content":"草鱼","nickname":"丁"}]', h = { 'x-nonce-str': 'n', 'x-timestamp': '1', 'x-roomid': '9', 'x-msg-type': 'live_comment' };
+    assert.equal((await req(9311, 'POST', '/push', { headers: { ...h, 'x-signature': 'bad' }, body })).status, 401);
+    assert.equal((await req(9311, 'POST', '/push', { headers: { ...h, 'x-signature': pushSignature(h, `${body} `, SECRET) }, body })).status, 401);
+    assert.equal((await req(9312, 'POST', '/push', { headers: h, body })).status, 403);
+    assert.equal((await req(9311, 'POST', '/push', { headers: { ...h, 'x-signature': pushSignature(h, body, SECRET) }, body })).status, 200);
+    await sleep(100); assert.equal(got.length, 1); assert.equal(got[0].content, '草鱼');
+  });
+  await t.test('别的网站连不上、发不进来', async () => {
+    await assert.rejects(() => listen(9311, [], { headers: { origin: 'https://evil.example' } })); await assert.rejects(() => listen(9311, [], { headers: { origin: 'null' } }));
+    assert.equal((await sim(9311, { type: 'comment', content: 'x' }, { origin: 'https://evil.example' })).status, 403);
+    assert.equal((await sim(9311, { type: 'comment', content: 'x' }, { host: 'evil.example:9311' })).status, 403);
+    assert.equal((await req(9311, 'POST', '/sim', { headers: { 'content-type': 'text/plain' }, body: '{}' })).status, 415);
+  });
+  await t.test('画面通道：外面转发进来的要带钥匙', async () => {
+    await assert.rejects(() => listen(9311, [], { headers: { 'x-forwarded-for': '1.2.3.4' } })); // 没设钥匙：只收本机
+    const pub = await boot(9313, [], { GATEWAY_WS_KEY: 'k-测试&1' }); t.after(() => pub.kill());
+    const at = (q, headers = {}) => new Promise((ok, no) => { const w = new WebSocket(`ws://127.0.0.1:9313/douyin${q}`, { headers }); w.onopen = () => ok(w); w.onerror = no; });
+    for (const q of ['', '?key=', '?key=bad', '?k=k-测试&1']) await assert.rejects(() => at(q), q);
+    const s = JSON.parse((await req(9313, 'GET', '/status')).body); assert.equal(s.ws, `/douyin?key=${encodeURIComponent('k-测试&1')}`);
+    const w = await at(s.ws.slice('/douyin'.length), { 'x-forwarded-for': '1.2.3.4' }); w.close();
+  });
+  await t.test('游戏页面能打开，配置和目录外文件拿不到', async () => {
+    const r = await req(9311, 'GET', '/game/live.html?live=1'); assert.equal(r.status, 200); assert.match(String(r.body), /three-canvas/);
+    for (const u of ['/game/world/glsl.js?v=1', '/game/gateway/live-events.js', '/game/assets/world/lake.webp', '/']) assert.equal((await req(9311, 'GET', u)).status, 200, u);
+    for (const u of ['/game/gateway/config.json', '/game/gateway/config.example.json', '/game/Gateway/config.example.json', '/game/gateway./config.example.json', '/game/../gateway/config.example.json', '/game/%2e%2e/%2e%2e/x.js', '/game/..%2f..%2fx.html', '/game//etc/hosts', '/game/start.sh', '/game/assets', '/game/%', '/game/world/%00.js']) assert.ok([400, 404].includes((await req(9311, 'GET', u)).status), u);
+    const v = await req(9311, 'GET', '/game/assets/base-beds.mp4', { headers: { range: 'bytes=10-19' } }); assert.equal(v.status, 206); assert.equal(v.body.length, 10); assert.match(v.headers['content-range'], /^bytes 10-19\//);
+  });
+  await t.test('画面断开重连，心跳应答', async () => { got.length = 0; page.send('{"type":"ping"}'); await sleep(80); assert.equal(got[0].type, 'pong'); page.close(); await sleep(150); assert.equal(JSON.parse((await req(9311, 'GET', '/status')).body).clients, 0); const w = await listen(9311, got); await sleep(80); assert.equal(JSON.parse((await req(9311, 'GET', '/status')).body).clients, 1); w.close(); });
+  await t.test('断线期间的礼物，重连后补发，不多不少', async () => {
+    const a = [], w = await listen(9311, a); const g = (msgId, nickname) => sim(9311, { type: 'gift', msgId, nickname, giftName: '墨镜', count: 1 });
+    await g('r1', '在线时'); await sleep(100); assert.ok(w.hello > 0); assert.ok(a[0].n > w.hello); const last = N(a[0])[0].n; assert.equal(last, a[0].n); w.close(); await sleep(100);
+    await g('r2', '断线一'); await sim(9311, { type: 'comment', nickname: '路人', content: '评论不用补' }); await g('r3', '断线二'); await g('r3', '断线二');
+    const b = [], w2 = await listen(9311, b, undefined, `?since=${last}`); await sleep(120); assert.deepEqual(b.map((e) => [e.type, e.nickname]), [['gift', '断线一'], ['gift', '断线二']]); assert.equal(w2.hello, b[1].n); w2.close();
+    const c = [], w3 = await listen(9311, c, undefined, `?since=${b[1].n}`), w4 = await listen(9311, c); await sleep(120); assert.equal(c.length, 0); w3.close(); w4.close(); // 都收过了、或第一次连上：不补
+  });
+  await t.test('先开网关、后开弹幕程序，也能接上', async () => {
+    const early = await boot(9315, ['--upstream', 'ws://127.0.0.1:9314/douyin']); t.after(() => early.kill()); await sleep(400);
+    assert.match(JSON.parse((await req(9315, 'GET', '/status')).body).upstream, /重连/);
+    const late = await boot(9314); t.after(() => late.kill()); await sleep(2200); assert.equal(JSON.parse((await req(9315, 'GET', '/status')).body).upstream, '已连接');
+    const bag = [], w = await listen(9315, bag); await sim(9314, { type: 'comment', nickname: '己', content: '来晚了' }); await sleep(200); assert.equal(bag[0]?.content, '来晚了'); w.close();
+  });
+  await t.test('上游重启后自动接回来', async () => { up.kill(); await sleep(300); const up2 = await boot(9312); t.after(() => up2.kill()); await sleep(2600); const w = await listen(9311, got); got.length = 0; await sim(9312, { type: 'comment', nickname: '戊', content: '回来了' }); await sleep(200); assert.equal(got[0]?.content, '回来了'); w.close(); });
+});

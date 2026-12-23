@@ -1,4 +1,4 @@
-import { FishStage, FISH_SPECIES, MOTION_LIST, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=16';
+import { FishStage, FISH_SPECIES, MOTION_LIST, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=26';
 
 // ==================== 1. 常量与配置 ====================
 const CAM_META = {
@@ -29,8 +29,6 @@ const MOCK_CHATS = [
 ];
 
 const $ = (id) => document.getElementById(id);
-const bgCanvas = $('bg-canvas');
-const bgCtx = bgCanvas.getContext('2d');
 const fxCanvas = $('fx-canvas');
 const fxCtx = fxCanvas.getContext('2d');
 const threeCanvas = $('three-canvas');
@@ -123,14 +121,6 @@ const state = {
   videoUrls: { aerial: null, firstperson: null, underwater: null, paid: null },
   particles: [],
   floats: [],
-  dust: Array.from({ length: 48 }, () => ({
-    x: Math.random() * W,
-    y: Math.random() * H,
-    r: 0.7 + Math.random() * 1.9,
-    vx: (Math.random() - 0.5) * 6,
-    vy: -4 - Math.random() * 10,
-    a: 0.1 + Math.random() * 0.28
-  }))
 };
 
 // ==================== 3. Web Audio 音效与合规语音 ====================
@@ -206,7 +196,6 @@ const stage = new FishStage(threeCanvas, {
       if (phase === 'hooked') pushDanmaku(user, `${hookId + 1}号钩中巨物 ${speciesCn}（约 ${weightJin}斤）`, 'gift');
     }
   },
-  onSplash: () => spawnFireworks(270, 300, 36, ['#e6fbff', '#9ce6ff', '#ffe6a3', '#ffffff']),
   onCatch: ({ hookId, user, speciesCn, weightJin, isGiant }) => {
     els.struggleCta.hidden = true;
     playSfx('catch');
@@ -249,67 +238,11 @@ const stage = new FishStage(threeCanvas, {
   }
 });
 
-// ==================== 5. 背景渲染（深海电影级光影） ====================
-function renderBackground() {
-  const g = bgCtx.createRadialGradient(W * 0.5, H * 0.34, 40, W * 0.5, H * 0.52, H * 0.72);
-  if (stage.cameraMode === 'firstperson') {
-    g.addColorStop(0, '#174863');
-    g.addColorStop(0.32, '#0c2d42');
-    g.addColorStop(0.76, '#051522');
-    g.addColorStop(1, '#020910');
-  } else if (stage.realm === 'marine') {
-    g.addColorStop(0, '#0f364d');
-    g.addColorStop(0.42, '#071f30');
-    g.addColorStop(0.78, '#03111c');
-    g.addColorStop(1, '#02090f');
-  } else {
-    g.addColorStop(0, '#0e3c3f');
-    g.addColorStop(0.42, '#062226');
-    g.addColorStop(0.78, '#031317');
-    g.addColorStop(1, '#020a0d');
-  }
-  bgCtx.fillStyle = g;
-  bgCtx.fillRect(0, 0, W, H);
-
-  // 顶部柔和海面反光
-  const sg = bgCtx.createLinearGradient(0, 0, 0, 140);
-  sg.addColorStop(0, 'rgba(130, 212, 240, 0.24)');
-  sg.addColorStop(1, 'rgba(7, 31, 48, 0)');
-  bgCtx.fillStyle = sg;
-  bgCtx.fillRect(0, 0, W, 140);
-
-  // 3 道宽幅柔和丁达尔光束（不抢鱼体鳞片质感）
-  for (let i = 0; i < 3; i++) {
-    const bx = 92 + i * 172 + Math.sin(state.time * 0.28 + i * 1.9) * 26;
-    const rg = bgCtx.createLinearGradient(bx, 0, bx + 48, 690);
-    rg.addColorStop(0, 'rgba(182, 232, 248, 0.12)');
-    rg.addColorStop(0.65, 'rgba(120, 200, 230, 0.03)');
-    rg.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    bgCtx.fillStyle = rg;
-    bgCtx.beginPath();
-    bgCtx.moveTo(bx - 36, 0); bgCtx.lineTo(bx + 72, 0);
-    bgCtx.lineTo(bx + 178, 720); bgCtx.lineTo(bx - 32, 720);
-    bgCtx.closePath(); bgCtx.fill();
-  }
-
-  // 深海浮游微粒
-  bgCtx.fillStyle = '#c8f0ff';
-  for (const d of state.dust) {
-    bgCtx.globalAlpha = d.a;
-    bgCtx.beginPath(); bgCtx.arc(d.x, d.y, d.r, 0, Math.PI * 2); bgCtx.fill();
-  }
-  bgCtx.globalAlpha = 1;
-
-  // 底部暗角增强立体层次
-  const vg = bgCtx.createLinearGradient(0, H * 0.72, 0, H);
-  vg.addColorStop(0, 'rgba(2, 9, 15, 0)');
-  vg.addColorStop(1, 'rgba(1, 5, 10, 0.78)');
-  bgCtx.fillStyle = vg;
-  bgCtx.fillRect(0, H * 0.72, W, H * 0.28);
-}
-
 // ==================== 6. 顶层轻盈钩标与粒子叠层 ====================
 function renderFxOverlay() {
+  const R = Math.max(1, stage.ratio || 1); // 文字和画面用同一精度
+  if (fxCanvas.width !== Math.round(W * R)) { fxCanvas.width = Math.round(W * R); fxCanvas.height = Math.round(H * R); }
+  fxCtx.setTransform(R, 0, 0, R, 0, 0);
   fxCtx.clearRect(0, 0, W, H);
   const hooks = stage.getHookSummary();
 
@@ -390,6 +323,7 @@ function syncSceneVideo(camKey) {
   } else {
     els.sceneVideo.hidden = true;
   }
+  stage.setVideoBackdrop(Boolean(url), els.sceneVideo);
 }
 function unlockDeal() {
   state.unlocked = true;
@@ -439,7 +373,9 @@ function updateHookSelectorButtons() {
 }
 function handleGift(user, baitId, idx = state.selectedHookIdx) {
   stage.clearShowcase(false);
-  stage.setBait(idx, baitId, user);
+  stage.claimHook(idx, user);
+  if (baitId === 'flower') stage.gifts.dropWorms(stage.hooks[idx], 3, () => { stage.setBait(idx, baitId); updateHookSelectorButtons(); }); // 蚯蚓从水面落到钩上才换饵
+  else stage.setBait(idx, baitId, user);
   state.stats.diamonds += BAIT_COST[baitId] || 0;
   state.stats.interactions++;
   const cfg = BAIT_CONFIG[baitId] || BAIT_CONFIG.flower;
@@ -661,9 +597,9 @@ function bindEvents() {
   });
   $('btn-pop-base').addEventListener('click', () => popBasePip(15));
   $('btn-pop-base-2').addEventListener('click', () => popBasePip(15));
-  document.querySelectorAll('.pip-btn').forEach((b) => {
+  document.querySelectorAll('.pip-btn[data-src]').forEach((b) => { // 水域筛选按钮也用这个样式，不能跟着换监控画面
     b.addEventListener('click', () => {
-      document.querySelectorAll('.pip-btn').forEach((x) => x.classList.remove('active'));
+      document.querySelectorAll('.pip-btn[data-src]').forEach((x) => x.classList.remove('active'));
       b.classList.add('active');
       els.baseVideo.src = b.dataset.src;
       els.pipLabel.textContent = b.dataset.label;
@@ -693,8 +629,12 @@ bindEvents();
 stage.init();
 window.FishingDirectorV4 = stage;
 
-let last = performance.now();
+let last = performance.now(), badFrames = 0;
 function loop(ts) {
+  requestAnimationFrame(loop); // 先约好下一帧：哪一帧出了错都不会让画面停住
+  try { frame(ts); badFrames = 0; } catch (e) { if (!badFrames++) console.error('[主循环] 这一帧出错，已跳过', e); }
+}
+function frame(ts) {
   const dt = Math.min(0.05, Math.max(0.001, (ts - last) / 1000));
   last = ts;
   state.time += dt;
@@ -703,11 +643,6 @@ function loop(ts) {
   if (state.snapTimer > 0 && (state.snapTimer -= dt) <= 0) els.snapAlert.hidden = true;
   if (state.pipTimer > 0 && (state.pipTimer -= dt) <= 0 && !state.pipPinned) els.basePip.classList.add('collapsed');
 
-  for (const d of state.dust) {
-    d.x += d.vx * dt; d.y += d.vy * dt;
-    if (d.y < -6) { d.y = H + 6; d.x = Math.random() * W; }
-    if (d.x < -6) d.x = W + 6; if (d.x > W + 6) d.x = -6;
-  }
 
   if (state.autoSim && !stage.showcase) {
     state.simTimer -= dt;
@@ -729,7 +664,6 @@ function loop(ts) {
   }
 
   stage.update(dt);
-  renderBackground();
   stage.render();
   renderFxOverlay();
 
@@ -745,8 +679,6 @@ function loop(ts) {
     els.roundTimer.textContent = `${mm}:${ss}`;
     els.pipClock.textContent = '录制画面'; // 循环录像不得叠加实时时间
   }
-
-  requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
 

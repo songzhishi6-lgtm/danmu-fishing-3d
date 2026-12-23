@@ -1,6 +1,8 @@
-import { FishStage, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=16';
-import { SoundFX } from './sound-fx.js?v=16';
-import { DouyinBridge } from './douyin-bridge.js?v=16';
+import { FishStage, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=26';
+import { SoundFX } from './sound-fx.js?v=26';
+import { DouyinBridge } from './douyin-bridge.js?v=26';
+import { ViewerFish } from './viewer-fish.js?v=26';
+import { screenName } from './gateway/live-events.js?v=26';
 
 // 正式开播：live.html?live=1&ws=ws://127.0.0.1:9001/douyin&goal=200
 // 关闭一切模拟数据，自动进入纯净画面并连接网关
@@ -14,23 +16,16 @@ const PRODUCTS = [
   { id: 3, title: '纯牛粪高有机质蚯蚓粪', price: '29.9' }
 ];
 const MOCK_USERS = ['野钓老王', '贵州阿强', '江南夜钓人', '爱养花的李姐', '杭州阿明', '阳台种菜叔', '不挂底不回家', '海钓小周'];
-const MOCK_LINES = [
-  '这鱼体光泽和鳃盖呼吸跟真的一样！',
-  '发 1~4 抢钓位，红蚯蚓招大鱼太明显了',
-  '刚才鱼咬住摇头那一下鱼线直接绷紧在嘴上！',
-  '点红心能帮老王降张力稳钩',
-  '这深水棚拍光影太解压了'
-];
+const MOCK_LINES = ['这水也太真了', '锦鲤', '冲', '我那条鱼呢', '转圈', '哈哈哈那条好肥', '草鱼', '刚进来，这是游戏吗', '好解压', '鲫鱼', '加油', '这光影绝了'];
 
 const $ = (id) => document.getElementById(id);
 const viewport = $('phone-viewport');
-const bgCanvas = $('bg-canvas');
-const bgCtx = bgCanvas.getContext('2d');
 const threeCanvas = $('three-canvas');
 const fxCanvas = $('fx-canvas');
 const fxCtx = fxCanvas.getContext('2d');
 const sceneVideo = $('scene-video');
 const W = 540, H = 960;
+const FONT = '"PingFang SC","Microsoft YaHei",sans-serif';
 
 // ==================== 2. 状态 ====================
 const state = {
@@ -58,15 +53,11 @@ const state = {
   hearts: [],
   particles: [],
   floats: [],
-  // 浮游微粒（深水电影质感，取代廉价绿色线条水草）
-  dust: Array.from({ length: 46 }, () => ({
-    x: Math.random() * W,
-    y: Math.random() * H,
-    r: 0.7 + Math.random() * 1.9,
-    vx: (Math.random() - 0.5) * 6,
-    vy: -4 - Math.random() * 10,
-    a: 0.1 + Math.random() * 0.28
-  }))
+  sprinkleAt: -9,
+  assistAt: -9,
+  enterAt: -9,
+  notice: null, // 提示行临时换成一条消息：{ text, until }
+  chipX: [68, 203, 337, 472], // 四个钩位头像当前的横坐标
 };
 
 // ==================== 3. 初始化 FishStage + SoundFX ====================
@@ -133,7 +124,7 @@ const stage = new FishStage(threeCanvas, {
     }
   },
   onSplash: () => sfx.playSplash(),
-  onCatch: ({ hookId, user: rawUser, speciesCn, weightJin, isGiant }) => {
+  onCatch: ({ hookId, user: rawUser, speciesCn, weightJin, isGiant, cinematic, owner }) => {
     const user = angler(rawUser, hookId);
     sfx.playCatch(isGiant);
     state.caughtCount++;
@@ -148,13 +139,13 @@ const stage = new FishStage(threeCanvas, {
       showWinToast(`🎉 第${state.welfareRound}轮钓满 ${state.goalTarget} 条！本轮挑战达标`);
       showBasePip(12);
     } else if (isGiant) {
-      spawnFireworks(W * 0.5, 340, 44);
-      showWinToast(`🎉 ${user} 拉起 ${weightJin}斤 ${speciesCn}！`);
+      if (!cinematic) showWinToast(`${user} 拉起 ${weightJin}斤 ${speciesCn}！`); // 有出水特写的，字幕已经打在画面上
     } else {
       state.floats.push({ x: W * (0.2 + hookId * 0.2), y: 420, text: `+${weightJin}斤 ${speciesCn}`, color: '#e6fbff', size: 13, life: 1.4, maxLife: 1.4 });
     }
     saveProgress();
-    pushComment(user, `起鱼啦！${speciesCn} ${weightJin}斤`, isGiant);
+    if (owner && owner.name !== user) pushComment(user, `钓起了 ${owner.name} 的${speciesCn} ${weightJin}斤`, true);
+    else pushComment(user, `起鱼啦！${speciesCn} ${weightJin}斤`, isGiant);
     updateTopBar();
   },
   onBreak: ({ hookId, user: rawUser, speciesCn, weightJin }) => {
@@ -178,18 +169,17 @@ const stage = new FishStage(threeCanvas, {
 
 // ==================== 4. 声呐钓位针 ====================
 const pinsLayer = $('spot-pins-layer');
-SPOT_DEFS.forEach((sp, idx) => {
+const pins = SPOT_DEFS.map((sp, idx) => {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'spot-pin';
-  btn.style.insetInlineStart = `${sp.x * 100}%`;
-  btn.style.insetBlockStart = `${sp.y * 100}%`;
   btn.innerHTML = `<strong>${sp.name}</strong><small>${sp.depth} · ${sp.tag}</small>`;
   btn.addEventListener('click', () => {
     stage.selectSpot(idx);
     pushComment('我', `切换至 ${sp.name}（${sp.depth}）`, true);
   });
   pinsLayer.appendChild(btn);
+  return btn;
 });
 
 // ==================== 5. 互动与 UI ====================
@@ -220,12 +210,13 @@ function showGiftCombo(user, label, icon, count = 1) {
   $('gc-icon').textContent = icon;
   $('gc-count').textContent = `×${count}`;
   $('gift-combo').hidden = false;
+  state.comboRect = null;
   clearTimeout(comboTimer);
   comboTimer = setTimeout(() => { $('gift-combo').hidden = true; }, 2600);
 }
 
 function spawnHeart(x = W * 0.88, y = H * 0.86) {
-  const colors = ['#fe2c55', '#ff6b81', '#ffd166', '#5ed7f2'];
+  const colors = ['#fe2c55', '#ff6b81', '#ffd166', '#ffa3b5'];
   state.hearts.push({
     x: x + (Math.random() - 0.5) * 28,
     y,
@@ -282,15 +273,20 @@ function triggerLike({ count = 1 } = {}) {
   state.likesCount += Number(count) || 1;
   for (let i = 0; i < 3; i++) spawnHeart();
   const helped = stage.applyLikeAssist();
+  if (helped === 0 && state.time - state.sprinkleAt > 0.8 && !stage.showcase) { state.sprinkleAt = state.time; stage.gifts.sprinkle(); } // 没人中鱼时，点赞变成一把碎饵撒进水里
   if (helped > 0) {
     state.floats.push({ x: W * 0.5, y: 390, text: '❤️ 助力降张力', color: '#ffe38a', size: 15, life: 1.15, maxLife: 1.15 });
   }
   updateTopBar();
 }
 
-function triggerGift(user, giftId, hookIdx = state.selectedHook, count = 1) {
+const asViewer = (u) => (typeof u === 'string' ? { key: u, name: u } : u);
+
+function triggerGift(who, giftId, hookIdx = state.selectedHook, count = 1) {
+  const v = asViewer(who), user = v.name, times = count > 1 ? ` ×${count}` : '';
   if (giftId === 'crayfish') {
     stage.triggerCrayfish();
+    crowd.label(`${user} 放了只小龙虾`, stage.crayfish?.root.position ?? stage.hooks[3].basePos, () => (stage.crayfish?.root.visible ? stage.crayfish.root.position : null), 4.4);
     showGiftCombo(user, '小龙虾', '🦞', count);
     pushComment(user, '丢了只小龙虾闹窝！', true);
     return;
@@ -300,57 +296,67 @@ function triggerGift(user, giftId, hookIdx = state.selectedHook, count = 1) {
     showGiftCombo(user, BAIT_CONFIG.sunglasses.name, BAIT_CONFIG.sunglasses.icon, count);
     saveProgress();
     pushComment(user, `金竿特效 ×${count} 已排队，依次播放`, true);
+    crowd.label(`${user} 的金竿${times}`, stage.hooks[hookIdx].basePos, null, 4);
     return;
   }
   // 有空位就让送礼人坐下；否则只给该钩换饵，不抢走别人的位子
-  if (seats[hookIdx]?.user !== user && seatOpen(hookIdx) && seatQueue.length === 0) takeSeat(hookIdx, user);
-  stage.setBait(hookIdx, giftId);
+  if (seats[hookIdx]?.key !== v.key && seatOpen(hookIdx) && seatQueue.length === 0) takeSeat(hookIdx, v);
   const cfg = BAIT_CONFIG[giftId] || BAIT_CONFIG.flower;
   showGiftCombo(user, cfg.name, cfg.icon, count);
   pushComment(user, `在 ${hookIdx + 1} 号钩换上${cfg.name}`, giftId !== 'dough');
-  if (giftId === 'lollipop') stage.triggerChum(hookIdx);
+  if (giftId === 'flower') { // 蚯蚓真的从水面落下来，落到钩上才换饵；数量越多落得越多
+    const lead = stage.gifts.dropWorms(stage.hooks[hookIdx], Math.min(7, 2 + count), () => stage.setBait(hookIdx, giftId));
+    crowd.label(`${user} 送来红蚯蚓${times}`, lead.pos, () => (lead.on ? lead.pos : null));
+    sfx.playPlop();
+  } else if (giftId === 'lollipop') {
+    const ball = stage.setBait(hookIdx, giftId);
+    for (let i = 1; i < Math.min(3, count); i++) stage.gifts.after(i * 0.4, () => { stage.triggerChum(hookIdx); sfx.playPlop(); });
+    crowd.label(`${user} 打重窝${times}`, ball?.m.position ?? stage.hooks[hookIdx].basePos, () => (ball?.on ? ball.m.position : null));
+    sfx.playPlop();
+  } else stage.setBait(hookIdx, giftId);
 }
 
-// 有空钩才执行，执行成功才出队：付费效果不会因为四钩全忙而消失
+// 有空钩才执行，执行成功才出队：付费效果不会因为四钩全忙而消失。一根一根来，每根都有自己的出水特写；积压多了才同时放
 function drainStrikes() {
-  const next = state.strikeQueue[0];
-  if (next && stage.triggerDemoBite(true, next.hookIdx, next.user)) state.strikeQueue.shift();
+  const next = state.strikeQueue[0], playing = stage.owed.length + stage.hooks.filter((h) => h.hooked?.paid || h.strike?.paidUser).length;
+  if (next && playing < (state.strikeQueue.length > 5 ? 3 : 1) && stage.triggerDemoBite(true, next.hookIdx, next.user)) state.strikeQueue.shift();
 }
 
 // ---- 钩位：占位保护 90 秒，满员自动排队 ----
 const SEAT_SECONDS = 90;
 const QUEUE_MAX = 30;
 const QUEUE_TTL = 300; // 排队超过 5 分钟视为已离开
-const seats = [null, null, null, null]; // { user, until }
-const seatQueue = []; // { user, at }
+const seats = [null, null, null, null]; // { key, user, until }：key 是平台给的用户编号，重名的观众不会串位
+const seatQueue = []; // { key, name, at }
 
-function takeSeat(idx, user) {
-  const old = seats.findIndex((x) => x?.user === user);
+function takeSeat(idx, v) {
+  const old = seats.findIndex((x) => x?.key === v.key);
   if (old >= 0 && old !== idx) { seats[old] = null; stage.claimHook(old, EMPTY_SEAT); }
-  const isNew = seats[idx]?.user !== user;
-  seats[idx] = { user, until: state.time + SEAT_SECONDS };
-  stage.claimHook(idx, user);
-  const q = seatQueue.findIndex((x) => x.user === user);
+  const isNew = seats[idx]?.key !== v.key;
+  seats[idx] = { key: v.key, user: v.name, until: state.time + SEAT_SECONDS };
+  stage.claimHook(idx, v.name);
+  const q = seatQueue.findIndex((x) => x.key === v.key);
   if (q >= 0) seatQueue.splice(q, 1);
   if (isNew) {
-    stage.setBait(idx, 'dough', user); // 换人后从免费饵开始
-    state.floats.push({ x: W * 0.5, y: 236 + idx * 24, text: `${user} 坐上 ${idx + 1} 号钩`, color: '#9ff5e2', size: 17, life: 2, maxLife: 2 });
+    stage.setBait(idx, 'dough', v.name); // 换人后从免费饵开始
+    state.notice = { text: `${v.name} 坐上 ${idx + 1} 号钩`, until: state.time + 2.4 };
   }
 }
 
 const seatOpen = (i) => !seats[i] || seats[i].until <= state.time;
+const seatOf = (key) => seats.findIndex((x) => x?.key === key);
 
 // 返回 'seated' | 'queued' | 'full'
-function requestSeat(idx, user) {
-  if (seats[idx]?.user === user) { // 自己的位子：无人排队时可续时
+function requestSeat(idx, v) {
+  if (seats[idx]?.key === v.key) { // 自己的位子：无人排队时可续时
     if (seatQueue.length === 0) seats[idx].until = state.time + SEAT_SECONDS;
     return 'seated';
   }
-  if (seatOpen(idx) && seatQueue.length === 0) { takeSeat(idx, user); return 'seated'; }
-  if (seats.some((x) => x?.user === user)) return 'seated'; // 已有位子，不重复排队
-  if (seatQueue.some((x) => x.user === user)) return 'queued';
+  if (seatOpen(idx) && seatQueue.length === 0) { takeSeat(idx, v); return 'seated'; }
+  if (seatOf(v.key) >= 0) return 'seated'; // 已有位子，不重复排队
+  if (seatQueue.some((x) => x.key === v.key)) return 'queued';
   if (seatQueue.length >= QUEUE_MAX) return 'full';
-  seatQueue.push({ user, at: state.time });
+  seatQueue.push({ key: v.key, name: v.name, at: state.time });
   return 'queued';
 }
 
@@ -358,7 +364,7 @@ function tickSeats() {
   while (seatQueue.length && state.time - seatQueue[0].at > QUEUE_TTL) seatQueue.shift();
   for (let i = 0; i < 4 && seatQueue.length; i++) {
     // 正在搏鱼的钩等这条鱼结束再换人
-    if (seatOpen(i) && stage.hooks[i].phase === 'waiting') takeSeat(i, seatQueue[0].user);
+    if (seatOpen(i) && stage.hooks[i].phase === 'waiting' && !stage.hooks[i].strike) takeSeat(i, seatQueue[0]);
   }
 }
 
@@ -369,7 +375,7 @@ let saveDay = today();
 
 function saveProgress() {
   if (!PROD) return;
-  const inFlight = stage.hooks.filter((h) => h.hooked?.paid).map((h) => ({ user: h.hooked.user, hookIdx: h.id }));
+  const inFlight = stage.hooks.filter((h) => h.hooked?.paid || h.strike?.paidUser).map((h) => ({ user: h.hooked?.user || h.strike.paidUser, hookIdx: h.id }));
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       day: saveDay,
@@ -377,7 +383,8 @@ function saveProgress() {
       likesCount: state.likesCount,
       caughtCount: state.unlocked ? 0 : state.caughtCount,
       welfareRound: state.welfareRound + (state.unlocked ? 1 : 0),
-      strikes: [...inFlight, ...state.strikeQueue]
+      strikes: [...inFlight, ...stage.owed, ...state.strikeQueue],
+      giftNo: bridge.lastGift // 播到第几个礼物；刷新后网关从这里往后补发
     }));
   } catch { /* 存储不可用时不影响直播 */ }
 }
@@ -388,6 +395,7 @@ function loadProgress() {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY));
     if (!d) return;
     state.strikeQueue.push(...(d.strikes || [])); // 未兑现的付费神竿跨天也保留
+    bridge.resumeFrom(d.giftNo);
     if (d.day !== saveDay) return;
     state.leaderboard = new Map(d.leaderboard);
     state.likesCount = d.likesCount || 0;
@@ -405,76 +413,28 @@ function rollDay() {
 }
 
 // 送礼人占着哪根钩就作用在哪根；没占钩则随机
-function hookOf(user) {
-  const idx = stage.hooks.findIndex((h) => h.user === String(user).slice(0, 10));
+function hookOf(v) {
+  const idx = seatOf(v.key);
   return idx >= 0 ? idx : Math.floor(Math.random() * 4);
 }
 
-// ==================== 6. 电影级深水光影背景（淡水深邃墨碧 / 海洋幽蓝） ====================
-function renderBg() {
-  const g = bgCtx.createRadialGradient(W * 0.5, H * 0.34, 40, W * 0.5, H * 0.52, H * 0.72);
-  if (stage.realm === 'marine') {
-    g.addColorStop(0, '#0f364d');
-    g.addColorStop(0.42, '#071f30');
-    g.addColorStop(0.78, '#03111c');
-    g.addColorStop(1, '#02090f');
-  } else {
-    g.addColorStop(0, '#0e3c3f');
-    g.addColorStop(0.42, '#062226');
-    g.addColorStop(0.78, '#031317');
-    g.addColorStop(1, '#020a0d');
-  }
-  bgCtx.fillStyle = g;
-  bgCtx.fillRect(0, 0, W, H);
-
-  // 顶部极柔和海面微光带
-  const sg = bgCtx.createLinearGradient(0, 0, 0, 140);
-  sg.addColorStop(0, 'rgba(130, 212, 240, 0.22)');
-  sg.addColorStop(1, 'rgba(7, 31, 48, 0)');
-  bgCtx.fillStyle = sg;
-  bgCtx.fillRect(0, 0, W, 140);
-
-  // 3 道宽幅柔和丁达尔光束（不抢鱼体细节）
-  for (let i = 0; i < 3; i++) {
-    const bx = 92 + i * 172 + Math.sin(state.time * 0.28 + i * 1.9) * 26;
-    const rg = bgCtx.createLinearGradient(bx, 0, bx + 48, 690);
-    rg.addColorStop(0, 'rgba(182, 232, 248, 0.11)');
-    rg.addColorStop(0.65, 'rgba(120, 200, 230, 0.03)');
-    rg.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    bgCtx.fillStyle = rg;
-    bgCtx.beginPath();
-    bgCtx.moveTo(bx - 36, 0);
-    bgCtx.lineTo(bx + 72, 0);
-    bgCtx.lineTo(bx + 178, 720);
-    bgCtx.lineTo(bx - 32, 720);
-    bgCtx.closePath();
-    bgCtx.fill();
-  }
-
-  // 极淡深海浮游微粒
-  bgCtx.fillStyle = '#c8f0ff';
-  for (const d of state.dust) {
-    bgCtx.globalAlpha = d.a;
-    bgCtx.beginPath();
-    bgCtx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-    bgCtx.fill();
-  }
-  bgCtx.globalAlpha = 1;
-
-  // 柔和底部暗角增强立体层次
-  const vg = bgCtx.createLinearGradient(0, H * 0.72, 0, H);
-  vg.addColorStop(0, 'rgba(2, 9, 15, 0)');
-  vg.addColorStop(1, 'rgba(1, 5, 10, 0.78)');
-  bgCtx.fillStyle = vg;
-  bgCtx.fillRect(0, H * 0.72, W, H * 0.28);
-}
+// ---- 观众鱼、气泡、礼物标签 ----
+const chipY = () => (viewport.classList.contains('obs-mode') ? 68 : 114);
+const crowd = new ViewerFish(stage, { seatOf, chipY, seatX: (i) => state.chipX[i] });
+const HINTS = {
+  freshwater: ['发条弹幕，变成水里的一条鱼', '发 1~4，坐上钓位', '发「锦鲤」「草鱼」，变成那种鱼', '发「冲」「转圈」，你的鱼会照做', '有人中鱼时发「加油」，帮他稳住线'],
+  marine: ['发条弹幕，变成水里的一条鱼', '发 1~4，坐上钓位', '发「真鲷」「金枪鱼」，变成那种鱼', '发「冲」「转圈」，你的鱼会照做', '有人中鱼时发「加油」，帮他稳住线']
+};
 
 // ==================== 7. 顶层 HUD 浮标与粒子 ====================
 function renderFx() {
+  const R = Math.max(1, stage.ratio || 1); // 文字和画面用同一精度，1080×1920 下不糊
+  if (fxCanvas.width !== Math.round(W * R)) { fxCanvas.width = Math.round(W * R); fxCanvas.height = Math.round(H * R); }
+  fxCtx.setTransform(R, 0, 0, R, 0, 0);
   fxCtx.clearRect(0, 0, W, H);
 
   const hooks = stage.getHookSummary();
-  const topChipY = viewport.classList.contains('obs-mode') ? 68 : 114;
+  const topChipY = chipY();
 
   // 同步张力条（若任意钩正在咬钩或挣扎）
   const active = hooks.find((h) => h.phase === 'bite' || h.phase === 'hooked' || h.phase === 'air');
@@ -492,8 +452,12 @@ function renderFx() {
 
   // 水面上沿 4 根钩极简头像（零遮挡中央 3D 鱼群）
   if (stage.cameraMode !== 'aerial') {
+    // 镜头推近时钩位会挤到一边：头像之间至少留 66，不叠在一起
+    const order = hooks.map((h) => ({ i: h.id, x: THREE_CLAMP(h.screen.x, 42, W - 42) })).sort((a, b) => a.x - b.x);
+    order.forEach((c, i) => { if (i) c.x = Math.max(c.x, order[i - 1].x + 66); });
+    for (let i = order.length - 1, max = W - 42; i >= 0; i--, max -= 66) state.chipX[order[i].i] = Math.min(order[i].x, max);
     for (const h of hooks) {
-      const sx = THREE_CLAMP(h.screen.x, 42, W - 42);
+      const sx = state.chipX[h.id];
       const isHit = h.phase === 'bite' || h.phase === 'hooked' || h.phase === 'air';
 
       fxCtx.save();
@@ -527,17 +491,43 @@ function renderFx() {
     }
   }
 
-  // 排队提示（纯净推流画面看不到评论区，必须画在主画面上）
-  if (seatQueue.length > 0) {
+  // 全景：钓位牌挂在各自的浮漂上方，一高一低错开，互不遮挡
+  if (stage.cameraMode === 'aerial') {
+    const px = viewport.clientHeight / H;
+    pins.forEach((b, i) => {
+      const s = stage.getSpotScreenPos(i), up = i % 2 ? 170 : 84;
+      b.style.insetInlineStart = `${(THREE_CLAMP(s.x, 72, W - 72) / W * 100).toFixed(2)}%`;
+      b.style.insetBlockStart = `${(THREE_CLAMP(s.y - up, 190, 620) / H * 100).toFixed(2)}%`;
+      b.style.setProperty('--stem', `${Math.round((up - 50) * px)}px`);
+    });
+  }
+
+  // 排队提示与玩法提示（纯净推流画面看不到评论区，必须画在主画面上）
+  const tips = HINTS[stage.realm] || HINTS.freshwater, tipT = state.time % 7;
+  if (state.notice && state.notice.until < state.time) state.notice = null;
+  const strong = Boolean(state.notice) || seatQueue.length > 0;
+  const line = state.notice ? state.notice.text : seatQueue.length > 0 ? `排队 ${seatQueue.length} 人 · 下一位 ${seatQueue[0].name}` : tw.hidden && stage.cameraMode !== 'aerial' && !stage.hooks.some((h) => h.hooked?.cinematic) ? tips[Math.floor(state.time / 7) % tips.length] : '';
+  crowd.avoid.length = 0;
+  const k = W / viewport.clientWidth, box = (e) => ({ x: e.offsetLeft * k, y: e.offsetTop * k, w: e.offsetWidth * k, h: e.offsetHeight * k });
+  if (!$('gift-combo').hidden) crowd.avoid.push(state.comboRect ??= box($('gift-combo'))); // 礼物卡片、张力条占着的地方，气泡也绕开
+  if (!tw.hidden) crowd.avoid.push(state.tensionRect ??= box(tw)); else state.tensionRect = null;
+  if (state.time - state.assistAt < 1.2) crowd.avoid.push({ x: 90, y: 330, w: 360, h: 50 }); // 「某某 帮忙稳住」那一行
+  if (line) {
     fxCtx.save();
-    fxCtx.font = 'bold 13px sans-serif';
+    fxCtx.font = `600 14px ${FONT}`;
+    const lw = fxCtx.measureText(line).width + 16;
+    crowd.avoid.push({ x: (W - lw) / 2, y: topChipY + 84, w: lw, h: 25 });
     fxCtx.textAlign = 'center';
-    fxCtx.shadowColor = 'rgba(0,0,0,0.9)';
-    fxCtx.shadowBlur = 5;
-    fxCtx.fillStyle = '#ffe6a3';
-    fxCtx.fillText(`排队 ${seatQueue.length} 人 · 下一位 ${seatQueue[0].user}`, W * 0.5, topChipY + 96);
+    fxCtx.globalAlpha = strong ? 1 : Math.min(1, tipT * 2.5, (7 - tipT) * 2.5) * 0.9;
+    fxCtx.lineWidth = 3.5; fxCtx.lineJoin = 'round'; fxCtx.strokeStyle = 'rgba(2,16,20,0.55)';
+    fxCtx.strokeText(line, W * 0.5, topChipY + 96);
+    fxCtx.fillStyle = strong ? '#ffe6a3' : '#e9fbf5';
+    fxCtx.fillText(line, W * 0.5, topChipY + 96);
     fxCtx.restore();
   }
+
+  crowd.draw(fxCtx, R);
+  drawCatchTitle();
 
   for (const h of state.hearts) {
     fxCtx.save();
@@ -570,6 +560,21 @@ function renderFx() {
   }
 }
 
+// 巨物出水的字幕：谁钓的、什么鱼、多重；如果这条鱼是某位观众的，也写上
+function drawCatchTitle() {
+  const h = stage.hooks.find((x) => x.phase === 'air' && x.hooked?.cinematic && x.hooked.breached), i = h?.hooked;
+  if (!i) { state.titleAt = 0; return; }
+  state.titleAt ||= state.time;
+  const k = Math.min(1, (state.time - state.titleAt) / 0.35), a = 1 - (1 - k) ** 3, y = 662 + (1 - a) * 16, who = i.user === EMPTY_SEAT ? `${h.id + 1} 号空钩` : i.user;
+  fxCtx.save();
+  fxCtx.globalAlpha = a; fxCtx.textAlign = 'center'; fxCtx.textBaseline = 'alphabetic'; fxCtx.lineJoin = 'round';
+  const put = (t, font, yy, fill, lw) => { fxCtx.font = font; fxCtx.lineWidth = lw; fxCtx.strokeStyle = 'rgba(6,20,24,0.50)'; fxCtx.strokeText(t, W * 0.5, yy); fxCtx.fillStyle = fill; fxCtx.fillText(t, W * 0.5, yy); };
+  put(`${who} 钓起`, `600 19px ${FONT}`, y - 44, '#f4fbf8', 4);
+  put(`${i.speciesCn} ${i.weightJin} 斤`, `800 36px ${FONT}`, y, i.paid ? '#ffd98a' : '#ffffff', 6);
+  if (i.owner && i.owner.name !== who) put(`这是 ${i.owner.name} 的鱼`, `600 16px ${FONT}`, y + 28, '#a9ead9', 4);
+  fxCtx.restore();
+}
+
 function THREE_CLAMP(v, a, b) {
   return Math.max(a, Math.min(b, v));
 }
@@ -578,6 +583,7 @@ function THREE_CLAMP(v, a, b) {
 function toggleObsMode() {
   const active = viewport.classList.toggle('obs-mode');
   document.body.classList.toggle('obs-active', active);
+  document.documentElement.classList.toggle('obs-root', active); // 推流画面多大，文字就跟着多大（1080×1920 下不会变成蚂蚁字）
 }
 $('btn-obs-mode').addEventListener('click', toggleObsMode);
 $('btn-obs-quick').addEventListener('click', toggleObsMode);
@@ -663,6 +669,7 @@ $('input-scene-video').addEventListener('change', (e) => {
   state.videoUrl = URL.createObjectURL(file);
   sceneVideo.src = state.videoUrl;
   sceneVideo.hidden = false;
+  stage.setVideoBackdrop(true, sceneVideo);
   sceneVideo.play().catch(() => {});
   $('btn-clear-video').hidden = false;
 });
@@ -671,6 +678,7 @@ $('btn-clear-video').addEventListener('click', () => {
   state.videoUrl = null;
   sceneVideo.removeAttribute('src');
   sceneVideo.hidden = true;
+  stage.setVideoBackdrop(false);
   $('btn-clear-video').hidden = true;
 });
 
@@ -699,21 +707,25 @@ document.querySelectorAll('[data-gift]').forEach((btn) => {
     triggerGift('我', btn.dataset.gift, state.selectedHook);
   });
 });
-function handleComment(nickname, content, isSelf = false) {
-  const user = String(nickname || '抖音钓友').slice(0, 10);
+// 平台来的观众：认人用编号，上屏用检查过的昵称
+const viewerOf = (e) => ({ key: e.uid || String(e.nickname || ''), name: screenName(e.nickname) });
+
+function handleComment(v, content, { isSelf = false, hide = false } = {}) {
   const text = String(content || '').trim();
   if (!text) return;
-  const m = text.match(/^([1-4])\s*(?:号|号位|号钩)?$/);
+  const m = text.normalize('NFKC').match(/^([1-4])\s*(?:号|号位|号钩)?$/); // 全角的１２３４也认
   if (m) {
     const idx = Number(m[1]) - 1;
     if (isSelf) state.selectedHook = idx;
-    if (stage.cameraMode === 'aerial') {
-      stage.selectSpot(idx);
-    } else {
-      requestSeat(idx, user);
-    }
+    if (stage.cameraMode === 'aerial') stage.selectSpot(idx);
+    requestSeat(idx, v);
+  } else if (/^(加油|稳住|拉|收线|用力|顶住|助力)/.test(text) && state.time - state.assistAt > 0.3 && stage.applyLikeAssist() > 0) {
+    state.assistAt = state.time;
+    state.floats.push({ x: W * 0.5 + (Math.random() - 0.5) * 150, y: 372, text: `${v.name} 帮忙稳住`, color: '#ffe38a', size: 15, life: 1.2, maxLife: 1.2 });
   }
-  pushComment(user, text, isSelf || Boolean(m));
+  if (hide) return; // 网关标记过的内容：口令有效，文字不上屏
+  if (!m) crowd.say(v, text);
+  pushComment(v.name, text, isSelf || Boolean(m));
 }
 
 $('comment-form').addEventListener('submit', (e) => {
@@ -721,13 +733,22 @@ $('comment-form').addEventListener('submit', (e) => {
   const v = $('comment-input').value.trim();
   if (!v) return;
   $('comment-input').value = '';
-  handleComment('我', v, true);
+  handleComment({ key: 'self', name: '我' }, v, { isSelf: true });
 });
 
 window.DouyinAdapter = {
-  onComment: ({ nickname, content }) => handleComment(nickname, content, false),
+  ready: () => stage.assetsReady,
+  onComment: (e) => handleComment(viewerOf(e), e.content, { hide: e.hide }),
   onLike: triggerLike,
-  onGift: ({ nickname, giftType, hookIdx, count }) => triggerGift(nickname, giftType || 'flower', hookIdx ?? hookOf(nickname), count)
+  onGift: (e) => { const v = viewerOf(e); triggerGift(v, e.giftType || 'flower', e.hookIdx ?? hookOf(v), e.count); saveProgress(); },
+  onEnter: (e) => {
+    if (state.time - state.enterAt < 1.4 || stage.cameraMode === 'climax') return; // 人多时只挑着欢迎，不刷屏
+    state.enterAt = state.time;
+    crowd.say(viewerOf(e), '来了', { tone: 'event', guest: true });
+  },
+  onFollow: (e) => crowd.say(viewerOf(e), '关注了直播间', { tone: 'event' }),
+  onShare: (e) => crowd.say(viewerOf(e), '分享了直播间', { tone: 'event' }),
+  onStats: ({ online }) => { state.audienceCount = online; updateTopBar(); }
 };
 
 // 抖音弹幕 WebSocket 桥接（默认 Mock 离线，仅在主动连接时打开 WebSocket）
@@ -747,6 +768,7 @@ $('btn-ws-toggle').addEventListener('click', () => {
 window.FishingV4 = stage;
 window.DouyinBridgeInstance = bridge;
 window.FishingSeats = { seats, seatQueue, state };
+window.FishingCrowd = crowd;
 
 // ==================== 9. 启动主循环 ====================
 applyProduct(0);
@@ -761,11 +783,17 @@ if (PROD) {
 }
 stage.init();
 
-// 显卡重置后自动刷新恢复，避免无人值守时黑屏
-threeCanvas.addEventListener('webglcontextlost', () => setTimeout(() => location.reload(), 1500));
-
-let last = performance.now();
+let last = performance.now(), badFrames = 0;
 function loop(ts) {
+  requestAnimationFrame(loop); // 先约好下一帧：哪一帧出了错都不会让整场直播停在那里
+  try { frame(ts); badFrames = 0; } catch (e) {
+    if (!badFrames++) console.error('[主循环] 这一帧出错，已跳过', e);
+    if (badFrames % 180 === 0 && PROD && Date.now() - Number(sessionStorage.getItem('fishing-reload') || 0) > 600000) {
+      sessionStorage.setItem('fishing-reload', String(Date.now())); location.reload(); // 连着出错 3 秒才刷新，进度存在本机不会丢
+    }
+  }
+}
+function frame(ts) {
   const dt = Math.min(0.05, Math.max(0.001, (ts - last) / 1000));
   last = ts;
   state.time += dt;
@@ -779,15 +807,6 @@ function loop(ts) {
     updateTopBar();
   }
 
-  // 浮游微粒运动
-  for (const d of state.dust) {
-    d.x += d.vx * dt;
-    d.y += d.vy * dt;
-    if (d.y < -6) { d.y = H + 6; d.x = Math.random() * W; }
-    if (d.x < -6) d.x = W + 6;
-    if (d.x > W + 6) d.x = -6;
-  }
-
   // 自然模拟观众互动（连接实盘 WebSocket 时自动暂停模拟）
   if (bridge.mode === 'mock') {
     state.simTimer -= dt;
@@ -795,9 +814,9 @@ function loop(ts) {
       state.simTimer = 4.2 + Math.random() * 3.0;
       const u = MOCK_USERS[Math.floor(Math.random() * MOCK_USERS.length)];
       const r = Math.random();
-      if (r < 0.45) pushComment(u, MOCK_LINES[Math.floor(Math.random() * MOCK_LINES.length)], false);
-      else if (r < 0.72) triggerGift(u, 'flower', Math.random() < 0.5 ? 1 : 2);
-      else if (r < 0.92) triggerLike();
+      if (r < 0.62) handleComment({ key: u, name: u }, MOCK_LINES[Math.floor(Math.random() * MOCK_LINES.length)]);
+      else if (r < 0.78) triggerGift(u, 'flower', Math.random() < 0.5 ? 1 : 2);
+      else if (r < 0.94) triggerLike();
     }
   }
 
@@ -817,9 +836,9 @@ function loop(ts) {
   drainStrikes();
   tickSeats();
   stage.update(dt);
+  crowd.tick(dt);
   const tInfo = stage.getActiveTension();
   sfx.tickTension(dt, tInfo.tension, tInfo.active && tInfo.phase !== 'bite');
-  renderBg();
   stage.render();
   renderFx();
 
@@ -831,8 +850,6 @@ function loop(ts) {
     $('perf-fps').textContent = String(st.fps);
     $('perf-calls').textContent = String(st.drawCalls);
   }
-
-  requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
 

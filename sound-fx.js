@@ -167,6 +167,24 @@ export class SoundFX {
     src.onended = () => { src.disconnect(); filter.disconnect(); gain.disconnect(); };
   }
 
+  // 东西落水的「咕咚」：一声下滑的低音带一点水声
+  playPlop() {
+    if (!this._canPlay()) return;
+    const now = this.ctx.currentTime, osc = this.ctx.createOscillator(), gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(95, now + 0.11);
+    osc.frequency.exponentialRampToValueAtTime(210, now + 0.20);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.10, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.25);
+    osc.onended = () => { osc.disconnect(); gain.disconnect(); };
+  }
+
   playCatch(isGiant = false) {
     if (!this._canPlay()) return;
     const now = this.ctx.currentTime;

@@ -7,6 +7,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
+:root.obs-root { font-size: calc(100dvh / 60); }
+
 html, body {
   margin: 0;
   padding: 0;
@@ -189,14 +191,13 @@ body.obs-active .director-drawer { display: none !important; }
 .phone-viewport.obs-mode { border-radius: 0; box-shadow: none; block-size: 100dvh; }
 
 /* 三层渲染画布 */
-#bg-canvas, .scene-video, #three-canvas, #fx-canvas {
+.scene-video, #three-canvas, #fx-canvas {
   position: absolute;
   inset: 0;
   display: block;
   inline-size: 100%;
   block-size: 100%;
 }
-#bg-canvas { z-index: 0; }
 .scene-video { z-index: 1; object-fit: cover; }
 .scene-video[hidden] { display: none; }
 #three-canvas { z-index: 2; pointer-events: none; }
@@ -275,6 +276,15 @@ body.obs-active .director-drawer { display: none !important; }
   box-shadow: 0 0 18px rgba(72, 206, 238, 0.34);
   font-family: inherit;
   animation: sonar-pulse 2.2s ease-in-out infinite;
+}
+.spot-pin::after { /* 牌子到浮漂的细线 */
+  content: '';
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 50%;
+  inline-size: 1px;
+  block-size: var(--stem, 1rem);
+  background: linear-gradient(rgba(110, 226, 255, 0.85), rgba(110, 226, 255, 0.1));
 }
 .spot-pin:hover { background: rgba(20, 96, 128, 0.92); border-color: var(--gold); }
 .spot-pin strong { font-size: 0.62rem; color: #fff; white-space: nowrap; }
@@ -422,7 +432,7 @@ body.obs-active .director-drawer { display: none !important; }
 /* 中上部轻盈流光提示 */
 .toast-zone {
   position: absolute;
-  inset-block-start: 26%;
+  inset-block-start: 31%; /* 在张力条下面、「某某 帮忙稳住」上面 */
   inset-inline: 0.8rem;
   z-index: 8;
   display: flex;
