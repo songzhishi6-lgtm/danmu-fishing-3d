@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { loadFish, createFish, fishStats } from './vendor/fish-kit/fish-kit.js';
-import { WaterWorld } from './world/water-world.js?v=26';
-import { Tackle } from './world/tackle.js?v=26';
-import { GiftFx } from './world/gift-fx.js?v=26';
-import { WATER_Y as WATER_TOP_Y } from './world/glsl.js?v=26'; // 真实水面高度
+import { WaterWorld } from './world/water-world.js?v=29';
+import { Tackle } from './world/tackle.js?v=29';
+import { GiftFx } from './world/gift-fx.js?v=29';
+import { WATER_Y as WATER_TOP_Y } from './world/glsl.js?v=29'; // 真实水面高度
 
 // ==================== 1. 全 27 款着色器 3D 鱼种（7 款国产贵州淡水主力 + 20 款 fish-kit 海洋图库） ====================
 export const FISH_SPECIES = [
@@ -120,7 +120,8 @@ function normalizeToLength(root, targetLen) {
   root.scale.setScalar(targetLen / maxDim);
 }
 
-const BUSY = new Set(['bite', 'hooked', 'tired', 'air']); // 在钩上的鱼：不接受别的指挥
+const BUSY = new Set(['bite', 'hooked', 'tired', 'air', 'duel']); // 在钩上、正在对决的鱼：不接受别的指挥
+const rnd = (a, b) => a + Math.random() * (b - a);
 
 const wrapAngle = (a) => a - Math.round(a / (Math.PI * 2)) * Math.PI * 2; // 归到 -π ~ π，不用循环，数值再离谱也不会卡住
 
@@ -153,6 +154,9 @@ export class FishStage {
     this.crayfish = null;
     this.disturbTimer = 0;
     this.shakeTime = 0;
+    this.duel = null;       // 对决导演（live.html 用）；没有它就是原来的随机咬钩
+    this.freezeT = 0;       // 顿帧：大事发生的那一下，画面停一小会儿
+    this._shake = new THREE.Vector3();
     this.lastClimaxAt = -999;
     this.lastPaidClimaxAt = -999;
     this.owed = [];              // 付了费但还没播出来的金竿：{ user, hookIdx }，有空钩就补上
@@ -195,7 +199,7 @@ export class FishStage {
     this.pond = new THREE.Group(); // 水里的一切：从水面上看时整体按折射后的「视深」压浅
     this.scene.add(this.pond);
 
-    this.camera = new THREE.PerspectiveCamera(42, this.W / this.H, 0.05, 240);
+    this.camera = new THREE.PerspectiveCamera(42, this.W / this.H, 0.02, 240);
     this.camera.position.set(0, 0.02, 3.35);
     this.camera.lookAt(this._camLookCur);
   }
@@ -268,7 +272,9 @@ export class FishStage {
         worm: null,
         line,
         float,
-        dip: 0,
+        dip: 0, dipV: 0,                       // 浮漂：位置、速度
+        sway: { x: 0, y: 0, vx: 0, vy: 0 },    // 饵被碰一下以后的晃动
+        duel: false, tip: null, enter: null, whip: null, lift: 0, // 对决：占用中、线从哪边拉过来、入水点、断线回弹；别人搏鱼时收线让位
         chumTimer: 0,
         phase: 'waiting', // 'waiting' | 'bite' | 'hooked' | 'tired' | 'air' | 'caught' | 'broken'
         phaseTimer: 0,
@@ -430,6 +436,7 @@ export class FishStage {
         );
 
     actor.object.position.copy(pos);
+    actor.object.rotation.order = 'YXZ'; // 先抬头低头，再转身
     actor.object.rotation.y = yaw;
     this.world.adopt(actor.object);
     this.pond.add(actor.object);
@@ -440,7 +447,8 @@ export class FishStage {
       lengthCm,
       weightJin: +(spec.baseKg * 2 * (lengthCm / ((spec.minCm + spec.maxCm) * 0.5)) * this.params.weightMult).toFixed(1),
       pos,
-      yaw,
+      yaw, pitch: 0, bank: 0,
+      bored: rnd(0, 18), // 刚闻过饵：这几秒对钩子没兴趣（只在有对决导演时起作用）
       baseSpeed: spec.speed * (0.88 + Math.random() * 0.24),
       desiredSpeed: spec.speed,
       turnRate: 0,
@@ -522,11 +530,12 @@ export class FishStage {
     this.world.setRealm(realm); // 水色、湖底 / 海床、光线一起换
     // 安全复位正在咬钩的鱼钩与机位
     this.gifts.clear();
+    this.duel?.cancel(6);
     const paid = this.hooks.filter((h) => h.hooked?.paid || h.strike?.paidUser).map((h) => [h.id, h.hooked?.user || h.strike.paidUser]);
     for (const h of this.hooks) {
       h.hooked = h.strike = null;
       h.phase = 'waiting';
-      h.tension = 0;
+      h.tension = 0; h.whip = h.tip = null; h.duel = false;
       this._syncBaitVisual(h);
     }
     for (const f of this.fishList) f.actor.dispose();
@@ -688,9 +697,10 @@ export class FishStage {
 
   triggerDemoBite(forceGiant = true, hookIdx = 1, paidUser = null) {
     if (!this.assetsReady || this.fishList.length === 0) return false;
+    if (this.duel && (this.duel.locked || this.duel.phase !== 'calm')) { if (this.duel.locked) return false; this.duel.cancel(7); } // 正在搏鱼：等这一场打完；还没咬钩：让金竿先来
     this.clearShowcase(false);
     let h = this.hooks[hookIdx];
-    const idle = (x) => x?.phase === 'waiting' && !x.strike;
+    const idle = (x) => x?.phase === 'waiting' && !x.strike && !x.duel;
     if (!idle(h)) h = this.hooks.find(idle);
     if (!h) return false;
 
@@ -702,6 +712,11 @@ export class FishStage {
         || freeFish.find((f) => f.spec.tier === 'hero')
         || freeFish[0]
       : freeFish[0];
+
+    if (forceGiant && !['boss', 'giant', 'hero'].includes(chosen.spec.tier)) { // 水里恰好没有大鱼：挑一条（优先没主人的）变成大鱼，金竿不会钓上小白条
+      const pool = this._getRealmSpecies().filter((s) => ['boss', 'giant', 'hero'].includes(s.tier) && this.loadedSet.has(s.id)), from = freeFish.find((f) => !f.owner) || chosen;
+      if (pool.length) { chosen = this.swapSpecies(from, pool[Math.floor(Math.random() * pool.length)].id); if (chosen.owner) chosen.owner.fish = chosen; }
+    }
 
     // 鱼从它所在的地方全速冲过来咬，不是凭空出现在钩边
     chosen.trick = { kind: 'strike', t: 2.2 };
@@ -746,7 +761,7 @@ export class FishStage {
     const isGiant = forceGiant || fish.spec.tier === 'giant' || fish.spec.tier === 'boss' || fish.weightJin >= 15;
     const isBoss = forceGiant || h.baitId === 'sunglasses';
     const displayWeight = isBoss
-      ? Math.max(fish.weightJin, +(36 + Math.random() * 48).toFixed(1))
+      ? Math.max(fish.weightJin, +(fish.spec.baseKg * 2 * (1.5 + Math.random() * 0.6) * this.params.weightMult).toFixed(1)) // 比这种鱼平常的个头大一半到一倍，懂鱼的人看着也不离谱
       : fish.weightJin;
 
     h.strike = null;
@@ -798,6 +813,25 @@ export class FishStage {
     });
   }
 
+  // ---- 对决：咬住、拉上来、切线。什么时候分胜负由 duel 决定，不走定时器 ----
+  freeze(sec) { this.freezeT = Math.max(this.freezeT, sec); }
+  hookUp(h, fish, card) {
+    h.strike = null; fish.trick = null; h.phase = 'hooked'; h.phaseTimer = 99; h.tension = 0.9; h.assist = 0;
+    h.hooked = { fish, user: card.angler?.name || h.user, weightJin: fish.weightJin, speciesCn: fish.spec.cn, isGiant: true, isBoss: false, owner: fish.owner, paid: false, duel: true, cinematic: this.autoDirector, breached: false, breakRate: 0 };
+    fish.targetHookId = h.id; this._syncBaitVisual(h);
+    this.cb.onBite?.({ hookId: h.id, user: h.hooked.user, speciesCn: fish.spec.cn, weightJin: fish.weightJin, isGiant: true, duel: true, phase: 'bite' });
+  }
+  landDuel(h) {
+    const f = h.hooked.fish; h.phase = 'tired'; h.phaseTimer = 0.95; h.tension = 0.4; f.aiState = 'tired'; f.actor.setMotion('tired');
+    if (this.autoDirector) { this.cameraMode = 'climax'; this.lastClimaxAt = this.time; }
+  }
+  snapDuel(h) {
+    const f = h.hooked.fish; f.actor.object.updateMatrixWorld(true); h.whip = { t: 0, p: f.actor.getMouth(new THREE.Vector3()).applyMatrix4(f.actor.object.matrixWorld) };
+    this._finishBreak(h);
+  }
+  // 对决结束后镜头静静回到常驻机位，不闪白
+  _goHome() { if (this.cameraMode === 'climax') { this.cameraMode = this.homeCam; this.transitionTimer = 0.9; } }
+
   _advanceHookPhase(h, dt) {
     if (h.phase === 'waiting') return;
 
@@ -816,7 +850,7 @@ export class FishStage {
       h.tension = THREE.MathUtils.lerp(h.tension, info.isGiant ? 0.56 : 0.34, dt * 2.5);
       if (h.phaseTimer <= 0) {
         h.phase = 'hooked';
-        h.phaseTimer = info.isGiant ? 3.0 : 1.55;
+        h.phaseTimer = info.isGiant ? 3.0 : this.duel ? 2.6 : 1.55;
         fish.aiState = 'hooked';
         fish.actor.setMotion('hooked');
         this.cb.onBite?.({
@@ -829,6 +863,7 @@ export class FishStage {
         });
       }
     } else if (h.phase === 'hooked') {
+      if (info.duel) return;
       const surge = 0.5 + 0.5 * Math.sin(this.time * 4.8 + h.id);
       const targetT = info.isGiant
         ? Math.max(0.28, 0.58 + surge * 0.38 - h.assist * 0.55)
@@ -850,7 +885,7 @@ export class FishStage {
       if (h.phaseTimer <= 0) {
         if (info.isGiant || info.isBoss) {
           h.phase = 'air';
-          h.phaseTimer = AIR_SECONDS;
+          h.phaseTimer = info.duel ? AIR_SECONDS + 0.8 : AIR_SECONDS;
           h.tension = 0.62;
           fish.aiState = 'air';
           fish.actor.setMotion('air');
@@ -867,7 +902,7 @@ export class FishStage {
         info.breached = true;
         this.world.breach(fish.pos.x, fish.pos.z + this.pond.position.z, fish.actor.length);
         info.dripT = 0;
-        if (info.cinematic) this.slowMoTimer = 0.55;
+        if (info.cinematic) this.slowMoTimer = info.duel ? 0.85 : 0.55;
         this.cb.onSplash?.({ cinematic: info.cinematic });
       } else if (info.breached) {
         // 水顺着鱼身流下来，从尾尖和肚皮成串滴落，刚出水时最密
@@ -891,18 +926,20 @@ export class FishStage {
     h.phase = 'broken';
     h.phaseTimer = 1.4;
     h.tension = 0;
-    this.shakeTime = 0.24;
+    if (!info?.duel) this.shakeTime = 0.24;
     if (info?.fish) {
       info.fish.aiState = 'flee';
       info.fish.targetHookId = -1;
       info.fish.fleeDir = info.fish.pos.x >= 0 ? 1 : -1;
       info.fish.actor.setMotion('power');
     }
-    if (this.autoDirector && !this.hooks.some((x) => x.hooked?.cinematic)) {
+    if (info?.duel) this._goHome();
+    else if (this.autoDirector && !this.hooks.some((x) => x.hooked?.cinematic)) {
       this.transitionTimer = 0.9;
       this.setCameraMode(this.homeCam);
     }
     this.cb.onBreak?.({
+      duel: Boolean(info?.duel),
       hookId: h.id,
       user: info?.user || h.user,
       speciesCn: info?.speciesCn || '巨物',
@@ -926,12 +963,14 @@ export class FishStage {
       this.syncFishDensity();
     }
 
-    if (this.autoDirector && !this.hooks.some((x) => x.hooked?.cinematic)) {
+    if (info?.duel) this._goHome();
+    else if (this.autoDirector && !this.hooks.some((x) => x.hooked?.cinematic)) {
       this.transitionTimer = 0.9;
       this.setCameraMode(this.homeCam);
     }
 
     this.cb.onCatch?.({
+      duel: Boolean(info?.duel), paid: Boolean(info?.paid),
       hookId: h.id,
       user: info?.user || h.user,
       speciesCn: info?.speciesCn || '海鱼',
@@ -941,11 +980,27 @@ export class FishStage {
       cinematic: Boolean(info?.cinematic),
       owner: info?.owner || null
     });
+    if (info?.duel) this.duel?.landed();
   }
 
   // ==================== 6. 每帧更新与鱼嘴挂线 ====================
   _updateLineGeometry(hook, target, vib = 0) {
-    const b = hook.basePos, dry = this.world.fullView, fl = hook.float.position;
+    const b = hook.basePos, dry = this.world.fullView, fl = hook.float.position, duel = hook.hooked?.duel && hook.phase === 'hooked', w = hook.whip;
+    if (w && hook.phase === 'broken') { // 断线：整根线弹回去，像鞭子一样甩
+      const k = Math.min(1, w.t / 0.75), e = 1 - (1 - k) ** 3;
+      this.tackle.setLine(hook.line, (t, o) => { const c = t * t * (1 - k) * 0.5; o.set(THREE.MathUtils.lerp(b.x, THREE.MathUtils.lerp(w.p.x, b.x, e), t) + Math.sin(t * 11 - w.t * 26) * c, THREE.MathUtils.lerp(LINE_TOP_Y, THREE.MathUtils.lerp(w.p.y, 2.7, e), t) + Math.cos(t * 9 - w.t * 21) * c * 0.5, THREE.MathUtils.lerp(b.z, w.p.z, t * (1 - e))); });
+      hook.line.color.setHex(0xe8fff6); hook.line.opacity = 0.75 * (1 - k); return;
+    }
+    if (duel && this.duel.shot === 'rod') { // 钓手视角：竿梢 → 入水点 → 鱼嘴
+      const T = this.duel.rod.tip, W = hook.enter ?? target, hum = 0.010 * hook.tension;
+      this.tackle.setLine(hook.line, (t, o) => { if (t < 0.6) { const k = t / 0.6; o.lerpVectors(T, W, k); o.x += Math.sin(this.time * 58 + k * 9) * hum * Math.sin(k * Math.PI); } else o.lerpVectors(W, target, (t - 0.6) / 0.4); });
+      hook.line.color.setHex(hook.tension > 0.86 ? 0xffb08e : 0xf4fffb); hook.line.opacity = 0.9; return;
+    }
+    if (duel && hook.tip) { // 水下搏鱼：线绷直，斜着拉向竿子那边，越紧抖得越细越快
+      const T = hook.tip, hum = 0.004 + 0.012 * hook.tension, sag = (1 - hook.tension) * 0.10;
+      this.tackle.setLine(hook.line, (t, o) => { const k = Math.sin(t * Math.PI); o.lerpVectors(T, target, t); o.x += Math.sin(this.time * (46 + 26 * hook.tension) + t * 15) * hum * k; o.y -= sag * k; });
+      hook.line.color.setHex(hook.tension > 0.86 ? 0xff9a7c : 0xfff2cf); hook.line.opacity = 0.9; return;
+    }
     this.tackle.setLine(hook.line, (t, o) => {
       if (dry && hook.float.visible) { // 水面视角：竿梢 → 浮漂 → 钩
         if (t < 0.6) { const k = t / 0.6; o.set(THREE.MathUtils.lerp(b.x * 2.1, fl.x, k), THREE.MathUtils.lerp(WATER_TOP_Y + 1.75, fl.y + 0.15, k) - Math.sin(k * Math.PI) * 0.10, THREE.MathUtils.lerp(2.6, fl.z, k)); }
@@ -963,20 +1018,23 @@ export class FishStage {
 
   // 浮漂：平时随水轻晃，试探时点动，中鱼黑漂
   _updateFloat(h, dt) {
-    const f = h.float, on = Boolean(this.world.fullView) && ['waiting', 'bite', 'hooked'].includes(h.phase);
+    const f = h.float, on = Boolean(this.world.fullView) && h.lift < 0.5 && ['waiting', 'bite', 'hooked'].includes(h.phase);
     f.visible = on;
     if (!on) return;
-    const near = h.phase === 'waiting' && this.fishList.some((q) => (q.aiState === 'inspect' || q.aiState === 'range') && q.pos.distanceTo(h.group.position) < 0.45);
+    const near = h.phase === 'waiting' && !h.duel && this.fishList.some((q) => (q.aiState === 'inspect' || q.aiState === 'range') && q.pos.distanceTo(h.group.position) < 0.45);
     const want = h.phase === 'waiting' ? (near ? -0.022 - 0.018 * Math.sin(this.time * 7 + h.id) : 0) : h.phase === 'bite' ? -0.10 : -0.20;
-    h.dip += (want - h.dip) * Math.min(1, dt * (h.phase === 'waiting' ? 6 : 9));
-    const pull = h.phase === 'hooked' ? 0.10 : 0;
-    f.position.set(h.basePos.x + Math.sin(this.time * 0.8 + h.id * 2) * 0.012 + Math.sin(this.time * 4.4 + h.id) * pull, WATER_TOP_Y - 0.03 + h.dip + Math.sin(this.time * 1.7 + h.id) * 0.005, h.basePos.z - 0.35 + Math.cos(this.time * 3.2) * pull);
+    if (h.duel) { h.dipV += (((h.phase === 'hooked' ? -0.46 : 0) - h.dip) * 150 - h.dipV * 8) * Math.min(dt, 0.02); h.dip = Math.max(-0.5, h.dip + h.dipV * Math.min(dt, 0.02)); }
+    else h.dip += (want - h.dip) * Math.min(1, dt * (h.phase === 'waiting' ? 6 : 9));
+    const pull = h.phase === 'hooked' && !h.duel ? 0.10 : 0;
+    f.position.set(h.basePos.x + Math.sin(this.time * 0.8 + h.id * 2) * 0.012 + Math.sin(this.time * 4.4 + h.id) * pull, WATER_TOP_Y - 0.03 + h.dip + h.lift * 1.8 + Math.sin(this.time * 1.7 + h.id) * 0.005, h.basePos.z - 0.35 + Math.cos(this.time * 3.2) * pull);
     f.rotation.set(Math.sin(this.time * 1.1 + h.id) * 0.05, 0, Math.sin(this.time * 1.3 + h.id * 1.7) * 0.06 - h.dip * 0.8);
     h.rip = (h.rip ?? 0) - dt;
+    if (h.duel && h.phase === 'waiting' && Math.abs(h.dipV) > 0.08 && h.rip < 0.8) { h.rip = 0.9; this.world.ripple(f.position.x, f.position.z, 0.032, 0.020, 0); }
     if (h.rip <= 0) { h.rip = h.phase === 'waiting' ? (near ? 0.16 : 0.9) : 0.09; this.world.ripple(f.position.x, f.position.z, 0.035, h.phase === 'waiting' ? (near ? 0.010 : 0.003) : 0.022, h.phase === 'hooked' ? 0.05 : 0); }
   }
 
   _updateCameraGoals() {
+    if (this.duel?.frame()) { this._camTargetPos.copy(this.duel.goal.pos); this._camTargetLook.copy(this.duel.goal.look); this._breachCam = false; return; }
     if (this.showcase?.fish) {
       const sf = this.showcase.fish;
       const dist = Math.max(0.82, Math.min(2.25, (sf.lengthCm / 100) * 2.15 + 0.25));
@@ -1042,6 +1100,7 @@ export class FishStage {
       this.slowMoTimer = Math.max(0, this.slowMoTimer - rawDt);
       timeScale = THREE.MathUtils.lerp(0.45, 1.0, 1.0 - Math.min(1, this.slowMoTimer / 0.55));
     }
+    if (this.freezeT > 0) { this.freezeT -= rawDt; timeScale = 0.03; }
     const dt = rawDt * timeScale;
 
     this.time += dt;
@@ -1058,17 +1117,22 @@ export class FishStage {
       this._fpsAccum = 0;
     }
 
+    this.duel?.tick(dt, rawDt);
+
     // 鱼钩状态、红蚯蚓微光与窝料更新
     for (const h of this.hooks) {
       if (h.chumTimer > 0) h.chumTimer = Math.max(0, h.chumTimer - dt);
-      if (h.chumTimer > 0 && Math.random() < dt * 7) { // 窝料持续雾化：细碎颗粒往下飘
+      if (h.chumTimer > 0 && !this.duel?.close && Math.random() < dt * 7) { // 窝料持续雾化：细碎颗粒往下飘
         this.tackle.crumb(h.basePos.x + (Math.random() - 0.5) * 0.24, h.basePos.y + 0.26, h.basePos.z - 0.06, 1, { r: 0.05, v: 0.05 });
         if (Math.random() < 0.10) this.world.puffs(h.basePos.x, this.world.at(h.basePos).y + 0.05, h.basePos.z + this.pond.position.z - 0.08, 1, { r: 0.08, size: 0.24, v: 0.04, up: 0.02, life: 4, color: [0.165, 0.098, 0.040], alpha: 0.16 });
       }
       if (h.worm) h.worm.mixer.update(dt * 1.25);
 
       const bob = h.phase === 'waiting' ? Math.sin(this.time * 1.9 + h.id) * 0.018 : 0;
-      h.group.position.set(h.basePos.x, h.basePos.y + bob, h.basePos.z);
+      const q = h.sway, sd = Math.min(dt, 0.02); q.vx += (-q.x * 120 - q.vx * 5) * sd; q.vy += (-q.y * 150 - q.vy * 7) * sd; q.x += q.vx * sd; q.y += q.vy * sd; // 饵被啄一下：荡开再慢慢停
+      if (h.whip && (h.whip.t += dt) > 0.8) h.whip = null;
+      h.lift += ((this.duel?.clear && !h.duel && h.phase === 'waiting' && !h.strike ? 1 : 0) - h.lift) * (1 - Math.exp(-dt * 2.6)); if (h.lift < 0.002) h.lift = 0; // 有人中了大鱼：别的钓位把线收起来让开，打完再放下去
+      h.group.position.set(h.basePos.x + q.x, h.basePos.y + bob + q.y + h.lift * 2.6, h.basePos.z); h.line.mesh.visible = h.group.visible = h.lift < 0.96;
       this._advanceHookPhase(h, dt);
       this._updateFloat(h, dt);
     }
@@ -1089,10 +1153,10 @@ export class FishStage {
     // 轻度 Boids 防穿模（仅对自由游动鱼）
     for (let i = 0; i < this.fishList.length; i++) {
       const a = this.fishList[i];
-      if (['bite', 'hooked', 'tired', 'air'].includes(a.aiState)) continue;
+      if (BUSY.has(a.aiState)) continue;
       for (let j = i + 1; j < this.fishList.length; j++) {
         const b = this.fishList[j];
-        if (['bite', 'hooked', 'tired', 'air'].includes(b.aiState)) continue;
+        if (BUSY.has(b.aiState)) continue;
         const dx = a.pos.x - b.pos.x;
         const dy = a.pos.y - b.pos.y;
         const dz = a.pos.z - b.pos.z;
@@ -1112,6 +1176,7 @@ export class FishStage {
       const a = f.actor;
       const lockedHook = f.targetHookId >= 0 ? this.hooks[f.targetHookId] : null;
 
+      if (f.aiState === 'duel') continue; // 对决里的鱼由 duel.js 指挥
       if (f.aiState === 'bite' && lockedHook) {
         // 鱼嘴贴合鱼钩并 9° 咬钩摇头
         a.drive = null;
@@ -1138,7 +1203,7 @@ export class FishStage {
         f.yaw += wrapAngle(targetYaw - f.yaw) * Math.min(1, dt * 3.6);
       } else if (f.aiState === 'tired' && lockedHook) {
         a.drive = null;
-        f.pos.lerp(this._tmpA.set(lockedHook.basePos.x, 0.3, 0.5), Math.min(1, dt * 3.2));
+        const up = lockedHook.hooked?.duel; f.pos.lerp(this._tmpA.set(lockedHook.basePos.x, up ? 1.22 : 0.3, 0.5), Math.min(1, dt * (up ? 2 : 3.2)));
       } else if (f.aiState === 'air' && lockedHook) {
         a.drive = null;
         f.pos.lerp(
@@ -1170,7 +1235,16 @@ export class FishStage {
         let bestScore = 0;
         let lure = null;
         if (f.hold > 0) f.hold -= dt;
+        if (f.bored > 0) f.bored -= dt * (this.hooks.some((h) => h.chumTimer > 0) ? 4 : 1);
         const tr = f.trick;
+        if (this.duel?.hush && tr?.kind !== 'strike') { // 大鱼来了：小鱼先是一惊，再远远退到后面看
+          const sx = f.pos.x >= 0 ? 1 : -1, back = a.length < 0.42, tx = sx * (back ? 0.35 + (f.bobPhase % 1) * 0.7 : 1.65 + (f.bobPhase % 1) * 0.4), tz = back ? -2.7 - (f.bobPhase % 1) * 0.7 : -0.9 - (f.bobPhase % 1.7) * 0.3, far = Math.hypot(tx - f.pos.x, tz - f.pos.z);
+          f.aiState = 'patrol'; f.scare = Math.max(0, (f.scare ?? 1.1) - dt);
+          f.turnRate = far > 0.35 ? THREE.MathUtils.clamp(wrapAngle(Math.atan2(tx - f.pos.x, tz - f.pos.z) - f.yaw) * 3, -3.2, 3.2) : Math.sin(this.time * 0.5 + f.bobPhase) * 0.7;
+          f.desiredSpeed = f.scare > 0 ? 1.0 + a.length * 0.4 : far > 0.35 ? 0.62 : 0.14; f.pos.y += (Math.max(0.05, f.preferY) - f.pos.y) * dt * 0.8;
+          a.setMotion(f.scare > 0 ? 'power' : 'swim'); this._swimFree(f, dt, -3.5); continue;
+        }
+        f.scare = undefined;
         if (tr) {
           tr.t -= dt;
           if (tr.kind === 'strike') {
@@ -1206,7 +1280,7 @@ export class FishStage {
           a.setMotion('power');
         } else {
           for (const h of this.hooks) {
-            if (h.phase !== 'waiting' || h.strike) continue;
+            if (h.phase !== 'waiting' || h.strike || h.duel || (this.duel && f.bored > 0)) continue;
             const d = f.pos.distanceTo(h.group.position);
             const bm = BAIT_CONFIG[h.baitId].attractMult;
             const radius = (0.48 + 0.34 * bm * this.params.baitAttract) + (h.chumTimer > 0 ? 0.55 : 0) + (tr?.kind === 'bite' ? 2 : 0);
@@ -1237,24 +1311,24 @@ export class FishStage {
 
           if (d < 0.36 && f.aiState !== 'inspect' && f.aiState !== 'range') {
             f.aiState = 'inspect';
-            f.stateTimer = 0.55;
+            f.stateTimer = this.duel ? rnd(1.2, 2.2) : 0.55;
             a.setMotion('hover');
           } else if (f.aiState === 'inspect') {
             f.stateTimer -= dt;
             f.desiredSpeed = 0.08;
             if (f.stateTimer <= 0) {
               f.aiState = 'range';
-              f.stateTimer = 0.58;
+              f.stateTimer = this.duel ? 1.1 : 0.58;
               a.setMotion('range'); // 张大嘴、掀鳃盖、展鳍！
             }
           } else if (f.aiState === 'range') {
             f.stateTimer -= dt;
             f.desiredSpeed = 0.05;
             if (f.stateTimer <= 0) {
-              if (bestHook.phase === 'waiting' && Math.random() < this.params.biteProb * 0.62) {
+              if (bestHook.phase === 'waiting' && (this.duel ? this.duel.snack(bestHook, f) : Math.random() < this.params.biteProb * 0.62)) {
                 this._startBite(bestHook, f, false);
               } else {
-                f.aiState = 'patrol';
+                f.aiState = 'patrol'; f.bored = rnd(14, 30);
                 a.setMotion('swim');
               }
             }
@@ -1267,7 +1341,7 @@ export class FishStage {
         } else {
           f.aiState = 'patrol';
           a.setMotion('swim');
-          f.desiredSpeed = f.baseSpeed * this.params.fishSpeed;
+          f.desiredSpeed = f.baseSpeed * this.params.fishSpeed * (this.duel ? (Math.abs(f.pos.x) > 0.95 || f.pos.z < -1 ? 2.2 : 0.82) : 1); // 平时游得慢一点；刚才躲远的鱼先快点游回来
           // 柔和边界回转（始终留在 9:16 视野内往返巡游）；主人正在说话的鱼不出画，并且往前靠一点
           let goalYaw = f.yaw;
           const edge = f.hold > 0 ? 0.34 : 0.86;
@@ -1279,7 +1353,7 @@ export class FishStage {
 
           const err = wrapAngle(goalYaw - f.yaw);
           f.turnRate = THREE.MathUtils.clamp(err * 1.45, -1.35, 1.35);
-          f.pos.y += (f.preferY + Math.sin(this.time * 0.6 + f.bobPhase) * 0.11 - f.pos.y) * dt * 0.65;
+          f.pos.y += ((this.duel ? Math.min(0.30, f.preferY) : f.preferY) + Math.sin(this.time * 0.6 + f.bobPhase) * 0.11 - f.pos.y) * dt * 0.65; // 上面留给记分牌
         }
 
         this._swimFree(f, dt);
@@ -1288,6 +1362,7 @@ export class FishStage {
 
       // 处于 bite/hooked/tired/air 状态的鱼统一更新
       a.object.position.copy(f.pos);
+      this._level(f, dt);
       a.object.rotation.y = f.yaw;
       if (f.aiState === 'air') { // 岸上视角：水下是压浅的，鱼一出水就恢复原来的身高
         const k = this.pond.scale.y, b = THREE.MathUtils.smoothstep(f.pos.y + a.length * 0.5, WATER_TOP_Y, WATER_TOP_Y + a.length * 0.6);
@@ -1342,6 +1417,8 @@ export class FishStage {
         this._updateLineGeometry(h, this.world.at(h.group.position), 0);
       }
     }
+    const duelHook = this.duel?.shot === 'rod' && this.hooks.find((h) => h.hooked?.duel && h.phase === 'hooked'); // 钓手视角：线把水面划开
+    if (duelHook?.enter && Math.random() < dt * 34) { const e = duelHook.enter, k = this.duel.show; this.world.ripple(e.x, e.z, 0.032, 0.016 + 0.02 * k, 0.05 + 0.12 * k); if (Math.random() < 0.25 + 0.5 * k) this.world.drops(e.x, WATER_TOP_Y + 0.01, e.z, 1 + Math.floor(k * 5), { out: 0.35 + 0.5 * k, v0: 0.3, v1: 0.9 + 1.1 * k, r: 0.02 + 0.06 * k, size: 0.0028 }); }
 
     // 气泡上升 + 战斗气泡尾迹 + 破水水面涟漪环 + 特写避让闲鱼
     const fightingHook = this.hooks.find((h) => h.phase === 'hooked' || (h.phase === 'air' && !h.hooked?.breached));
@@ -1350,7 +1427,7 @@ export class FishStage {
     }
     if (this.cameraMode === 'climax' && (fightingHook || this.showcase)) {
       for (const f of this.fishList) {
-        if (['bite', 'hooked', 'tired', 'air'].includes(f.aiState)) continue;
+        if (BUSY.has(f.aiState)) continue;
         if (f.pos.z > -0.58) {
           f.pos.z = THREE.MathUtils.lerp(f.pos.z, -0.62, Math.min(1, dt * 2.2));
           f.actor.object.position.z = f.pos.z;
@@ -1366,40 +1443,56 @@ export class FishStage {
       const targetPos = spotHook.hooked.fish.pos;
       this.spotLight.intensity = THREE.MathUtils.lerp(this.spotLight.intensity, spotHook.phase === 'air' ? 1.6 : 4.6, dt * 3.5);
       this.spotLight.target.position.lerp(targetPos, Math.min(1, dt * 5));
+    } else if (this.duel?.lit > 0 && this.duel.f) {
+      const h = this.duel.h; this.spotLight.intensity = THREE.MathUtils.lerp(this.spotLight.intensity, this.duel.lit, dt * 2);
+      this.spotLight.target.position.lerp(this._tmpA.set(h.basePos.x - this.duel.side * 0.14, h.basePos.y, h.basePos.z), Math.min(1, dt * 5));
     } else {
       this.spotLight.intensity = THREE.MathUtils.lerp(this.spotLight.intensity, 0, dt * 2.5);
     }
 
     // 相机平滑推镜 + 切线微震
     this._updateCameraGoals();
-    const camLerp = this._breachCam ? 5.5 : this.transitionTimer > 0 ? 4.2 : 2.6;
-    this.camera.position.lerp(this._camTargetPos, Math.min(1, dt * camLerp));
-    this._camLookCur.lerp(this._camTargetLook, Math.min(1, dt * camLerp));
+    const D = this.duel, shot = D?.shot, camLerp = shot ? D.goal.rate : this._breachCam ? 5.5 : this.transitionTimer > 0 ? 4.2 : 2.6, k1 = D?.jump ? 1 : 1 - Math.exp(-camLerp * (shot ? rawDt : dt));
+    if (D) D.jump = false;
+    this.camera.position.sub(this._shake); // 先拿掉上一帧的震动，镜头本身的位置不受它影响
+    this.camera.position.lerp(this._camTargetPos, k1);
+    this._camLookCur.lerp(this._camTargetLook, k1);
+    if (!Number.isFinite(this.camera.position.x + this.camera.position.y + this.camera.position.z + this._camLookCur.x + this._camLookCur.y)) { this.camera.position.set(0, 0.02, 3.35); this._camLookCur.set(0, -0.04, 0); } // 万一算出坏数，镜头回到默认位置，不会一直黑下去
     if (this.shakeTime > 0) {
       this.camera.position.x += (Math.random() - 0.5) * 0.032;
       this.camera.position.y += (Math.random() - 0.5) * 0.032;
     }
+    this._shake.set(0, 0, 0); if (D) this._shake.copy(D.shake);
+    this.camera.position.add(this._shake);
     this.camera.lookAt(this._camLookCur);
-    this.world.fullView = (this.cameraMode === 'aerial' || this.cameraMode === 'firstperson') && !this.showcase;
+    if (D) { D.roll += ((shot ? D.goal.roll : 0) - D.roll) * Math.min(1, rawDt * 4); this.camera.rotateZ(D.roll + (D.shakeRoll ?? 0)); const fov = shot ? D.goal.fov : 42; if (Math.abs(this.camera.fov - fov) > 0.02) { this.camera.fov += (fov - this.camera.fov) * (k1 === 1 ? 1 : Math.min(1, rawDt * 4)); this.camera.updateProjectionMatrix(); } }
+    this.world.fullView = shot ? D.above : (this.cameraMode === 'aerial' || this.cameraMode === 'firstperson') && !this.showcase;
     const dry = this.camera.position.y > WATER_TOP_Y && this.world.fullView, k = dry ? 0.36 : 1;
     this.pond.scale.y = k; this.pond.position.set(0, WATER_TOP_Y * (1 - k), dry ? -1.05 : 0);
-    this.world.update(dt, rawDt, this.cameraMode === 'climax' ? 2.2 : 0.35);
+    this.world.cut = k1 === 1; this.world.pov = shot === 'fish' ? 1 : k1 === 1 || this.world.pov < 0.004 ? 0 : this.world.pov * Math.exp(-rawDt * 3); this.world.mood = D?.mood ?? 0; this.world.beat = D?.beat ?? 0; this.world.focus = D?.focus;
+    this.world.update(dt, rawDt, shot === 'face' || (shot === 'fish' && D.phase === 'tease') ? 2.6 : shot === 'push' ? 0.35 + 1.9 * (D.x ?? 0) : shot ? 1.1 : this.cameraMode === 'climax' ? 2.2 : 0.35);
     this.tackle.update(dt, this.time);
     this.gifts.update(dt, this.time);
     this._watchSpeed(rawDt);
   }
 
   // 按 desiredSpeed / turnRate 游一步：用 fish.currentSpeed 真实驱动前进（含一冲一滑的变速）
-  _swimFree(f, dt) {
-    const a = f.actor;
+  _swimFree(f, dt, zMin = -0.78) {
+    const a = f.actor; this._level(f, dt);
     a.drive = { speed: f.desiredSpeed, turnRate: f.turnRate };
     f.yaw = wrapAngle(f.yaw + f.turnRate * dt);
     a.object.rotation.y = f.yaw;
     a.update(dt);
     f.pos.x += Math.sin(f.yaw) * a.currentSpeed * dt;
-    f.pos.z = THREE.MathUtils.clamp(f.pos.z + Math.cos(f.yaw) * a.currentSpeed * dt, -0.78, 0.72);
-    f.pos.y = THREE.MathUtils.clamp(f.pos.y, -0.76, 0.76);
+    f.pos.z = THREE.MathUtils.clamp(f.pos.z + Math.cos(f.yaw) * a.currentSpeed * dt, Math.min(zMin, f.pos.z), 0.72); // 退到远处的鱼自己游回来，不会一下跳回来
+    f.pos.y = THREE.MathUtils.clamp(f.pos.y, -0.76, Math.max(0.76, f.pos.y - dt * 0.5));
     a.object.position.copy(f.pos);
+  }
+
+  // 对决里低头、侧倾过的鱼，回到平时慢慢摆正
+  _level(f, dt) {
+    if (!f.pitch && !f.bank) return;
+    const k = Math.exp(-dt * 4); f.pitch = Math.abs(f.pitch) < 0.004 ? 0 : f.pitch * k; f.bank = Math.abs(f.bank) < 0.004 ? 0 : f.bank * k; f.actor.object.rotation.x = f.pitch; f.actor.object.rotation.z = f.bank;
   }
 
   render() {

@@ -1,8 +1,8 @@
 // 礼物、点赞在水里的样子：落下来的红蚯蚓、金竿的光柱和闪光、撒下的碎饵
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { WATER_GLSL } from './glsl.js?v=26';
-import { Pool, GLOW, L_UNDER, L_AIR, L_MIRROR } from './water-world.js?v=26';
+import { WATER_GLSL } from './glsl.js?v=29';
+import { Pool, GLOW, L_UNDER, L_AIR, L_MIRROR } from './water-world.js?v=29';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const WORMS = 10;

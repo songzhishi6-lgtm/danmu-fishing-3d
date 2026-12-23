@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -105,4 +106,44 @@ test('整条链路：上游 → 网关 → 画面', async (t) => {
     const bag = [], w = await listen(9315, bag); await sim(9314, { type: 'comment', nickname: '己', content: '来晚了' }); await sleep(200); assert.equal(bag[0]?.content, '来晚了'); w.close();
   });
   await t.test('上游重启后自动接回来', async () => { up.kill(); await sleep(300); const up2 = await boot(9312); t.after(() => up2.kill()); await sleep(2600); const w = await listen(9311, got); got.length = 0; await sim(9312, { type: 'comment', nickname: '戊', content: '回来了' }); await sleep(200); assert.equal(got[0]?.content, '回来了'); w.close(); });
+});
+
+// ---------- 鱼对钓鱼佬的规则（../match.js） ----------
+const { Match } = await import(`data:text/javascript;base64,${readFileSync(path.join(DIR, '..', 'match.js')).toString('base64')}`);
+// 打一场：a、f = 两队各有几个人在喊，每人大约 2.2 秒喊一声。返回赢家和用时
+function duelOnce(a, f, score = [0, 0]) {
+  const m = new Match(); [m.a, m.f] = score; m.open(); m.start(); let t = 0; const dt = 1 / 30;
+  while (!m.done && t < 40) { t += dt; for (let i = 0; i < a; i++) if (Math.random() < dt / 2.2) m.cheer({ key: `a${i}`, name: 'a' }, 'a', 1, t); for (let i = 0; i < f; i++) if (Math.random() < dt / 2.2) m.cheer({ key: `f${i}`, name: 'f' }, 'f', 1, t); m.tick(dt); }
+  return { win: m.done, t };
+}
+const rate = (a, f, score, n = 600) => { let w = 0; for (let i = 0; i < n; i++) w += duelOnce(a, f, score).win === 'a'; return w / n; };
+
+test('对决规则：听得懂两队的口令，聊天不会误伤', () => {
+  const m = new Match(), side = (t) => { const r = m.parse('x', t); return r ? r.side + (r.team ? '队' : '') : ''; };
+  for (const t of ['拉', '拉拉拉', '拉！', '拉住', '稳住', '收线', '钓手加油']) assert.equal(side(t), 'a', t);
+  for (const t of ['冲', '冲冲冲', '快跑', '跑', '逃', '咬断它', '鱼队加油']) assert.equal(side(t), 'f', t);
+  assert.equal(side('鱼'), 'f队'); assert.equal(side('我要当鱼'), 'f队'); assert.equal(side('钓手'), 'a队'); assert.equal(side('我是钓鱼佬'), 'a队');
+  for (const t of ['拉面真好吃', '跑步去了', '草鱼', '锦鲤', '这鱼真大', '3', '主播晚上好', '蚯蚓怎么卖']) assert.equal(side(t), '', t);
+  m.join('x', 'f'); assert.equal(side('加油'), 'f'); // 站了队的人喊加油，帮自己那队
+});
+test('对决规则：没人玩也有来有回，一个人能左右胜负，人数相当时五五开', () => {
+  const none = rate(0, 0), one = rate(1, 0), even = rate(20, 20);
+  assert.ok(none > 0.4 && none < 0.6, `没人玩 ${none}`); assert.ok(one > 0.7 && one < 0.97, `一个人帮钓手 ${one}`); assert.ok(even > 0.4 && even < 0.6, `二十对二十 ${even}`);
+});
+test('对决规则：人多占便宜但不稳赢，落后的一队有人机帮忙', () => {
+  const less = rate(10, 20), more = rate(20, 10), behind = rate(20, 20, [0, 4]), close = new Match(); assert.ok(less > 0.12 && less < 0.40, `十对二十 ${less}`); assert.ok(more > 0.60 && more < 0.88, `二十对十 ${more}`);
+  assert.ok(behind > 0.60 && behind < 0.90, `零比四落后 ${behind}`); close.a = 1; close.open(); assert.equal(close.edge, 0); // 只差一分，谁也不帮
+});
+test('对决规则：一场 14 到 30 秒，观众来得及发弹幕', () => {
+  for (const [a, f] of [[0, 0], [1, 0], [0, 30], [200, 0]]) for (let i = 0; i < 80; i++) { const { t, win } = duelOnce(a, f); assert.ok(win && t >= 13.9 && t < 30, `${a} 对 ${f} 用了 ${t.toFixed(1)} 秒`); }
+});
+test('对决规则：刷屏不顶用，礼物买不来胜利', () => {
+  const m = new Match(); m.open(); m.start();
+  let n = 0; for (let i = 0; i < 100; i++) n += m.cheer({ key: 'a', name: 'a' }, 'a', 1, i * 0.01) > 0; assert.equal(n, 2); // 一秒内喊一百声，只算两声
+  let g = 0; for (let i = 0; i < 50; i++) g += m.help('a', 0.045); assert.ok(g <= 0.0901, `礼物一场最多加 9%，实际 ${g}`); assert.ok(m.pull < 0.95 && !m.done);
+});
+test('对决规则：先到分数赢下一局，存盘能接着打，坏存档不影响开播', () => {
+  const m = new Match({ win: 2 }); assert.equal(m.score('a').over, false); assert.equal(m.score('f').over, false);
+  const k = new Match({ win: 2 }); k.load(m.save()); assert.deepEqual([k.a, k.f, k.no], [1, 1, 1]); assert.equal(k.score('a').over, true); k.nextRound(); assert.deepEqual([k.a, k.f, k.no], [0, 0, 2]);
+  for (const bad of [null, {}, { a: 'x', f: -5, no: 'y' }, { a: 99, f: 1e9, no: 0 }]) { const b = new Match({ win: 5 }); b.load(bad); assert.ok(b.a >= 0 && b.a < 5 && b.f >= 0 && b.f < 5 && b.no >= 1); }
 });

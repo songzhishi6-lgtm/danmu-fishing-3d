@@ -164,7 +164,7 @@ function connectUpstream() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   server.listen(cfg.port, cfg.host, () => {
-    log(`弹幕网关已启动`); console.log(`  控制面板（可模拟评论和礼物）：http://127.0.0.1:${cfg.port}/`); console.log(`  直播画面（填进直播软件的浏览器源）：http://127.0.0.1:${cfg.port}/game/live.html?live=1&ws=ws://127.0.0.1:${cfg.port}${wsPath}&goal=200`);
+    log(`弹幕网关已启动`); console.log(`  控制面板（可模拟评论和礼物）：http://127.0.0.1:${cfg.port}/`); console.log(`  直播画面（填进直播软件的浏览器源）：http://127.0.0.1:${cfg.port}/game/live.html?live=1&ws=ws://127.0.0.1:${cfg.port}${wsPath}&win=5`);
     console.log(`  官方推送 /push：${cfg.officialSecret ? '已配置密钥' : '未配置（见 README.md）'}`); if (cfg.upstream) connectUpstream();
   });
 }

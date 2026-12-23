@@ -2,7 +2,7 @@
  * 观众鱼：每位说话的观众在水里都有一条自己的鱼，头顶带名字，说的话从鱼那里冒出来。
  * 鱼的总数不变，只是换主人；三分钟不说话就让给别人。发鱼名换鱼种，发「冲」「转圈」「咬钩」鱼会照做。
  */
-import { screenText } from './gateway/live-events.js?v=26';
+import { screenText } from './gateway/live-events.js?v=29';
 
 const FONT = '"PingFang SC","Microsoft YaHei",sans-serif';
 const IDLE = 180, TALK = 4.8, MAX_BUBBLES = 6;
@@ -12,7 +12,7 @@ const SPECIES = [
   [/石九公/, 'kasago'], [/眼张/, 'mebaru'], [/鲬/, 'magochi'], [/鳀/, 'katakuchi'], [/鸡鱼/, 'isaki'], [/尾长/, 'onagagure'], [/黑毛|口太/, 'kuchibuto'], [/笛鲷/, 'shibudai']
 ];
 const TRICKS = [[/^(冲|快跑|快游|加速|起飞)/, 'dash'], [/转圈|打转|翻滚|旋转|转一/, 'spin'], [/^(咬|上钩|吃饵|开吃)/, 'bite']];
-const BUSY = new Set(['bite', 'hooked', 'tired', 'air']);
+const BUSY = new Set(['bite', 'hooked', 'tired', 'air', 'duel']);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const TONES = { talk: ['#a9ead9', 'rgba(255,255,255,.20)'], event: ['#a9ead9', 'rgba(169,234,217,.38)'], gift: ['#ffd98a', 'rgba(255,206,110,.55)'] };
 
@@ -59,6 +59,10 @@ export class ViewerFish {
   }
   _drop(e) { if (e.fish?.owner === e) e.fish.owner = null; e.fish = null; if (e.tag) this.pool.push(e.tag); e.tag = null; this.owners.delete(e.key); }
 
+  // 选了当鱼：不说话也有自己的鱼；坐上钓位、离开：把鱼还给人机
+  adopt(v) { const e = this._entry(v, false); if (!this._has(e)) this._give(e, null); return e.fish ? e : null; }
+  release(key) { const e = this.owners.get(key); if (e && !(e.fish && BUSY.has(e.fish.aiState))) this._drop(e); }
+
   // ---------- 说话 ----------
   // 返回这句话触发了什么：'swap' | 'trick' | ''
   say(v, raw, { tone = 'talk', guest = false } = {}) {
@@ -77,12 +81,15 @@ export class ViewerFish {
         if (trick && this.stage.fishTrick(e.fish, trick)) did = 'trick';
       }
     }
+    if (this._mute(e)) return did; // 大鱼靠近、特写的时候不弹气泡，抖音自己的评论区看得到
     const old = this.bubbles.find((b) => b.key === v.key), item = { key: v.key, name: v.name, text, tone, e };
     if (old) { Object.assign(old, item, { t: 0.18 }); this._paint(old); }
     else if (this.bubbles.length < MAX_BUBBLES) this._pop(item);
     else { const w = this.wait.findIndex((x) => x.key === v.key); if (w >= 0) this.wait[w] = item; else { this.wait.push(item); if (this.wait.length > 10) this.wait.shift(); } }
     return did;
   }
+  // 该安静的时候：只有上场的那条鱼能说话，而且要等它亮出真身
+  _mute(e) { const D = this.stage.duel; return Boolean(D?.still) && !(e?.fish?.aiState === 'duel' && D.phase !== 'approach'); }
   _pop(b) { b.t = 0; b.s = this._sprite(); b.x = NaN; this._paint(b); this.bubbles.push(b); }
   _paint(b) {
     const g = b.s.g, [nc, line] = TONES[b.tone], big = `600 17px ${FONT}`, small = `600 12.5px ${FONT}`, rows = [''];
@@ -118,15 +125,26 @@ export class ViewerFish {
     if (!hidden) {
       const life = this.wait.length > 2 ? 2.3 : TALK;
       for (let i = this.bubbles.length - 1; i >= 0; i--) {
-        const b = this.bubbles[i]; b.t += dt; if (b.e?.fish) b.e.fish.hold = 0.6;
+        const b = this.bubbles[i]; b.t += this._mute(b.e) ? dt * 8 : dt; if (b.e?.fish) b.e.fish.hold = 0.6;
         if (b.t > life) { this.pool.push(b.s); this.bubbles.splice(i, 1); }
       }
+      if (S.duel?.still) this.wait.length = 0; // 正在排队的话不再冒出来闪一下
       while (this.wait.length && this.bubbles.length < MAX_BUBBLES) this._pop(this.wait.shift());
     }
     for (let i = this.labels.length - 1; i >= 0; i--) { const l = this.labels[i], q = l.follow?.(); if (q) { l.p.x = q.x; l.p.y = q.y; l.p.z = q.z; } else l.follow = null; if ((l.t += dt) > l.life) { this.pool.push(l.s); this.labels.splice(i, 1); } }
     if (this.pool.length > 40) this.pool.length = 40;
-    this.tagK += ((hidden || S.cameraMode === 'climax' || S.showcase ? 0 : 1) - this.tagK) * Math.min(1, dt * 5); // 巨物特写时收起名字，不抢画面
+    this.tagK += ((hidden || S.cameraMode === 'climax' || S.showcase || S.duel?.close || (S.duel?.phase === 'approach' && S.duel.x > 0.26) ? 0 : 1) - this.tagK) * Math.min(1, dt * 5); // 巨物特写时收起名字，不抢画面
     this.dt = dt;
+  }
+
+  // 被别的字占着就往上或往下挪，直到有空位。was：现在在什么高度；原来排在谁上面就还在谁上面，不会互相穿过
+  _clear(put, x, y, w, h, top, was = y) {
+    for (let k = 0, dir = 0; k < 14; k++) { // 选定往上还是往下，就一直朝那边找，不来回弹
+      const q = put.find((r) => x < r.x + r.w + 6 && x + w + 6 > r.x && y < r.y + r.h + 6 && y + h + 6 > r.y); if (!q) break;
+      dir ||= was + h / 2 < q.y + q.h / 2 ? -1 : 1; if (dir < 0 && q.y - h - 8 < top) dir = 1; // 上面放不下，改往下
+      y = dir < 0 ? q.y - h - 8 : q.y + q.h + 8;
+    }
+    return y;
   }
 
   draw(ctx, R) {
@@ -147,9 +165,19 @@ export class ViewerFish {
       const edge = clamp(Math.min(a.x, W - a.x) / 40, 0, 1);
       e.tag.put(ctx, x, y, e.k * edge * this.tagK * clamp(0.92 + e.fish.pos.z * 0.45, 0.5, 0.95));
     }
-    const put = [...this.avoid];
+    if (this.tagK > 0.02 && S.duel) { // 没人认领的鱼：标上「人机」，小一点、淡一点
+      if (!this.bot || this.bot.R !== R) { const f = `600 11.5px ${FONT}`, s = this.bot?.s ?? new Sprite(); this.bot = { R, s: s.paint(32, 17, R, (c) => { c.font = f; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round'; c.lineWidth = 2.5; c.strokeStyle = 'rgba(3,18,22,.5)'; c.strokeText('人机', 16, 9); c.fillStyle = '#cfe6df'; c.fillText('人机', 16, 9); }) }; }
+      for (const f of S.fishList) {
+        if (f.owner || f.aiState === 'air' || f.actor.length < 0.16) continue;
+        S.fishAnchor(f, a); const x = a.x - 16, y = clamp(a.y - 17, top - 30, H - 60), m = f.noTag ? 6 : -2; f.noTag = used.some((r) => x < r.x + r.w + m && x + 32 + m > r.x && y < r.y + r.h + m && y + 17 + m > r.y);
+        if (!f.noTag) used.push({ x, y, w: 32, h: 17 });
+        f.tagK = (f.tagK ?? 0) + ((f.noTag ? 0 : 1) - (f.tagK ?? 0)) * follow; this.bot.s.put(ctx, x, y, f.tagK * clamp(Math.min(a.x, W - a.x) / 40, 0, 1) * this.tagK * clamp(0.55 + f.pos.z * 0.4, 0.16, 0.62));
+      }
+    }
+    const put = [...this.avoid], low = this.avoid.reduce((m, r) => (r.h < 40 && r.y < top + 90 ? Math.max(m, r.y + r.h + 8) : m), top - 8); // 有提示行时，礼物标签从提示行下面开始
     for (const l of this.labels) {
-      const q = S._projectToScreen(S.world.at(l.p)), x = clamp(q.x - l.s.w / 2, 8, W - 8 - l.s.w), y = clamp(q.y + (S.cameraMode === 'aerial' ? 14 : -52), top - 8, 640); // 全景里浮漂上方挂着钓位牌，标签放下面
+      const q = S._projectToScreen(S.world.at(l.p)), x = clamp(q.x - l.s.w / 2, 8, W - 8 - l.s.w); let y = clamp(q.y + (S.cameraMode === 'aerial' ? 14 : -52), low, 640); // 全景里浮漂上方挂着钓位牌，标签放下面
+      y = this._clear(put, x, y, l.s.w, 30, low, Number.isNaN(l.x) ? y : l.y);
       if (Number.isNaN(l.x)) { l.x = x; l.y = y; } else { l.x += (x - l.x) * follow; l.y += (y - l.y) * follow; }
       put.push({ x: l.x, y: l.y, w: l.s.w, h: 30 });
     }
@@ -160,7 +188,7 @@ export class ViewerFish {
         else if (seat >= 0) { ax = this.seatX(seat); ay = this.chipY() + 50; down = false; }
         else { ax = W * 0.5; ay = 560; }
         let x = clamp(ax - w * 0.42, 8, W - 8 - w), y = down ? clamp(ay - h - 13, top, 650 - h) : ay + 9;
-        for (let k = 0; k < 7; k++) { const q = put.find((r) => x < r.x + r.w + 6 && x + w + 6 > r.x && y < r.y + r.h + 6 && y + h + 6 > r.y); if (!q) break; y = y + h / 2 < q.y + q.h / 2 && q.y - h - 8 >= top ? q.y - h - 8 : q.y + q.h + 8; }
+        y = this._clear(put, x, y, w, h, top, Number.isNaN(b.x) ? y : b.y);
         put.push({ x, y, w, h });
         if (Number.isNaN(b.x)) { b.x = x; b.y = y; } else { b.x += (x - b.x) * follow; b.y += (y - b.y) * follow; }
         const life = this.wait.length > 2 ? 2.3 : TALK, in_ = clamp(b.t / 0.22, 0, 1), al = Math.min(in_ * 1.4, clamp((life - b.t) / 0.35, 0, 1)), s = 1 - 0.22 * (1 - in_) ** 3;

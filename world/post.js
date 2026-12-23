@@ -1,6 +1,6 @@
 // 高动态范围渲染 + 光束 + 泛光 + 电影曲线合成
 import * as THREE from 'three';
-import { WATER_GLSL, NOISE_GLSL, QUAD_VERT } from './glsl.js?v=26';
+import { WATER_GLSL, NOISE_GLSL, QUAD_VERT } from './glsl.js?v=29';
 
 export class Post {
   constructor(renderer, uni) {
@@ -38,7 +38,7 @@ export class Post {
       void main() { float a = 0., w = 0.; for (int i = -3; i <= 3; i++) for (int j = -3; j <= 3; j++) { float k = exp(-float(i * i + j * j) * .16); a += texture2D(tIn, vUv + vec2(i, j) * uPx).r * k; w += k; } gl_FragColor = vec4(a / w, 0., 0., 1.); }`);
     this.down = pass({ tIn: { value: null }, uPx: { value: new THREE.Vector2() }, uTh: { value: 0 } }, `
       varying vec2 vUv; uniform sampler2D tIn; uniform vec2 uPx; uniform float uTh;
-      vec3 g(vec2 o) { vec3 c = min(texture2D(tIn, vUv + o * uPx).rgb, vec3(24.)); if (uTh > 0.) { float l = max(c.r, max(c.g, c.b)); c *= smoothstep(uTh, uTh * 2.2, l) / (1. + l * .12); } return c; }
+      vec3 g(vec2 o) { vec3 c = min(texture2D(tIn, vUv + o * uPx).rgb, vec3(24.)); if (uTh > 0.) { float l = mix(dot(c, vec3(.2126, .7152, .0722)), max(c.r, max(c.g, c.b)), .5); c *= smoothstep(uTh, uTh * 2.2, l) / (1. + l * .12); } return c; }
       void main() { gl_FragColor = vec4((g(vec2(0.)) * 4. + g(vec2(-1.)) + g(vec2(1.)) + g(vec2(1., -1.)) + g(vec2(-1., 1.))) / 8., 1.); }`);
     this.up = pass({ tIn: { value: null }, uPx: { value: new THREE.Vector2() } }, `
       varying vec2 vUv; uniform sampler2D tIn; uniform vec2 uPx;
@@ -47,9 +47,10 @@ export class Post {
 
     this.final = pass({
       tMain: { value: null }, tBloom: { value: null }, tShaft: { value: null }, tFine: { value: null }, uWT: uni.uWT,
-      uExp: { value: 1.18 }, uBloom: { value: 0.5 }, uShaft: { value: 0 }, uShaftC: { value: new THREE.Color(0.5, 0.95, 0.85) }, uLens: { value: 0 }, uVig: { value: 0.34 }, uSat: { value: 1.06 }, uLow: { value: 0 }
+      uExp: { value: 1.18 }, uBloom: { value: 0.5 }, uShaft: { value: 0 }, uShaftC: { value: new THREE.Color(0.5, 0.95, 0.85) }, uLens: { value: 0 }, uVig: { value: 0.34 }, uSat: { value: 1.06 }, uLow: { value: 0 },
+      uMood: { value: 0 }, uBeat: { value: 0 }, uFocus: { value: new THREE.Vector2(0.5, 0.5) }
     }, `${NOISE_GLSL}
-      varying vec2 vUv; uniform sampler2D tMain, tBloom, tShaft, tFine; uniform float uWT, uExp, uBloom, uShaft, uLens, uVig, uSat, uLow; uniform vec3 uShaftC;
+      varying vec2 vUv; uniform sampler2D tMain, tBloom, tShaft, tFine; uniform float uWT, uExp, uBloom, uShaft, uLens, uVig, uSat, uLow, uMood, uBeat; uniform vec3 uShaftC; uniform vec2 uFocus;
       vec3 aces(vec3 c) {
         const mat3 A = mat3(.59719, .07600, .02840, .35458, .90834, .13383, .04823, .01566, .83777), B = mat3(1.60475, -.10208, -.00327, -.53108, 1.10813, -.07276, -.07367, -.00605, 1.07602);
         c = A * (c / .6); c = (c * (c + .0245786) - .000090537) / (c * (.983729 * c + .4329510) + .238081); return clamp(B * c, 0., 1.);
@@ -67,6 +68,11 @@ export class Post {
         c += texture2D(tBloom, uv).rgb * uBloom;
         vec2 q = (vUv - vec2(.5, .53)) * vec2(.92, 1.08); c *= 1. - uVig * smoothstep(.10, .62, dot(q, q) * 1.7);
         float l = dot(c, vec3(.2126, .7152, .0722)); c = max(mix(vec3(l), c, uSat), uLow);
+        if (uMood > .003) { // 紧张的时候：四周沉下去、颜色变冷，只留主角那一圈亮着；边缘跟着心跳一收一放
+          float k = smoothstep(.06, .80, length((vUv - uFocus) * vec2(1., 1.22)));
+          c *= 1. - min(.93, uMood * (.10 + .74 * k) * (1. + uBeat * .30 * k));
+          float g = dot(c, vec3(.2126, .7152, .0722)); c = mix(c, g * vec3(.70, .98, 1.12), uMood * .42 * k);
+        }
         c = aces(c * uExp);
         c = mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1. / 2.4)) - .055, step(.0031308, c));
         c += (h21(gl_FragCoord.xy + fract(uWT * 7.) * 91.) - .5) * (.016 + .010 * (1. - l));

@@ -3,9 +3,10 @@
  * - 默认 mock 模式（零外网连接，完全离线安全）
  * - 支持主动配置 ws:// 网关地址切换 live 模式：指数退避自动重连 + 心跳 + 礼物去重 + 弹幕限流队列
  * - 消息格式的识别在 gateway/live-events.js（网关和页面共用），这里统一交给 window.DouyinAdapter
- *   ({ ready, onComment, onGift, onLike, onEnter, onFollow, onShare, onStats })
+ *   ({ ready, onShout, onComment, onGift, onLike, onEnter, onFollow, onShare, onStats })
+ * - onShout：搏鱼时喊的「拉」「冲」走快车道，返回 true 就不进评论队列；人再多也不漏算、不延迟
  */
-import { normalizeMessage } from './gateway/live-events.js?v=26';
+import { normalizeMessage } from './gateway/live-events.js?v=29';
 
 export class DouyinBridge {
   constructor(adapter, onStatus = () => {}, { production = false } = {}) {
@@ -123,8 +124,14 @@ export class DouyinBridge {
       else if (e.type === 'like') { const k = e.uid || e.nickname, o = this.likes.get(k); if (o) o.count += e.count; else if (this.likes.size < 500) this.likes.set(k, { ...e }); }
       else if (e.type === 'stats') this.adapter?.onStats?.(e);
       else if (e.type === 'enter') { this.enters.push(e); if (this.enters.length > 3) this.enters.shift(); }
+      else if (e.type === 'comment' && this._shout(e)) continue;
       else { if (this.queue.length >= 60) this.queue.shift(); this.queue.push(e); }
     }
+  }
+
+  _shout(e) {
+    const A = this.adapter; if (!A?.onShout || A.ready?.() === false) return false;
+    try { return A.onShout(e) === true; } catch (err) { console.error('[弹幕] 处理失败', err); return false; }
   }
 
   _drainQueue() {

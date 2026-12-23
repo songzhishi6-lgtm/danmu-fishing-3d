@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>弹幕野钓 V4.0 · fish-kit 电影级 3D 直播间</title>
-  <link rel="stylesheet" href="live.css?v=26" />
+  <link rel="stylesheet" href="live.css?v=29" />
   <script type="importmap">
     {
       "imports": {
@@ -19,7 +19,7 @@
   <div class="outer-controls" id="outer-controls">
     <button type="button" id="btn-drawer-toggle" aria-expanded="false">🎛️ 导播参数</button>
     <button type="button" id="btn-obs-mode">🎥 OBS 纯净底图 (S)</button>
-    <a href="index.html?v=6" class="outer-link">旧版后台</a>
+    <a href="index.html?v=29" class="outer-link">旧版后台</a>
   </div>
 
   <!-- 窗外可收起「导播参数」侧边抽屉（不遮挡 9:16 推流画面） -->
@@ -55,7 +55,7 @@
     <section class="dd-section">
       <h3>快捷演播触发</h3>
       <div class="dd-btn-stack">
-        <button type="button" class="dd-action gold" id="btn-demo-giant">🎣 触发巨物咬钩（验证鱼嘴挂线）</button>
+        <button type="button" class="dd-action gold" id="btn-demo-giant">🎣 马上开一场人鱼对决</button>
         <button type="button" class="dd-action pink" id="btn-demo-breach">✨ 金竿特效 · 破水聚光</button>
         <button type="button" class="dd-action" id="btn-demo-crayfish">🦞 投放 3D 闹窝小龙虾</button>
         <button type="button" class="dd-action" id="btn-pop-base-pip">📹 基地实拍弹窗 12s</button>
@@ -70,6 +70,10 @@
 
     <section class="dd-section">
       <h3>实时生态物理参数</h3>
+      <label class="dd-slider">
+        <div><span>整场节奏</span><strong id="val-pace">1.0x</strong></div>
+        <input type="range" id="range-pace" min="0.6" max="1.6" step="0.1" value="1.0" />
+      </label>
       <label class="dd-slider">
         <div><span>鱼咬钩概率</span><strong id="val-bite-prob">65%</strong></div>
         <input type="range" id="range-bite-prob" min="15" max="100" step="5" value="65" />
@@ -157,19 +161,10 @@
       </div>
     </header>
 
-    <!-- 极简游戏单行顶条 + 可选品牌冠名角标 -->
-    <div class="game-top-bar">
-      <div class="mini-pill king-pill">
-        <span>👑</span>
-        <strong id="king-name">贵州阿强</strong>
-        <span class="gold-num" id="king-weight">68.5斤</span>
-      </div>
-      <div class="mini-pill goal-pill" id="goal-pill">
-        <span id="goal-label">钓满20条开新一轮</span>
-        <strong class="gold-num" id="goal-progress">12/20</strong>
-      </div>
-    </div>
+    <!-- 鱼对钓鱼佬：记分牌、对阵条、字幕、结果、中场（内容由 duel-hud.js 填） -->
+    <section class="hud" id="hud" aria-label="鱼对钓鱼佬"></section>
 
+    <!-- 品牌冠名：记分牌下面一行小字，对决时自动让开 -->
     <div class="brand-chip" id="brand-chip">贵州源头基地 · 红蚯蚓饵料</div>
 
     <!-- 贵州基地实拍画中画（默认隐藏，钓满 20 条或手动点击时优雅滑出 12s） -->
@@ -238,7 +233,7 @@
       <!-- 底部原生操作栏 -->
       <div class="native-action-bar">
         <form class="comment-form" id="comment-form">
-          <input type="text" id="comment-input" placeholder="发 1~4 抢钓位/换饵…" maxlength="20" autocomplete="off" />
+          <input type="text" id="comment-input" placeholder="发 1~4 坐钓位，发「鱼」当鱼…" maxlength="20" autocomplete="off" />
         </form>
         <button type="button" class="icon-btn cart-bag-btn" id="btn-toggle-cart" aria-label="小黄车">
           <span class="bag-badge" id="bag-badge">3</span>
@@ -256,11 +251,6 @@
         <button type="button" class="gd-close" id="btn-close-gifts">×</button>
       </div>
       <div class="gd-grid">
-        <button type="button" class="gd-item" data-gift="dough">
-          <span class="gd-emoji">👍</span>
-          <strong>玉米面团</strong>
-          <small>免费</small>
-        </button>
         <button type="button" class="gd-item" data-gift="flower">
           <span class="gd-emoji">🌸</span>
           <strong>红蚯蚓</strong>
@@ -285,6 +275,6 @@
     </div>
   </main>
 
-  <script type="module" src="live.js?v=26"></script>
+  <script type="module" src="live.js?v=29"></script>
 </body>
 </html>

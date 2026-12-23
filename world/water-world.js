@@ -1,7 +1,7 @@
 // 水世界：湖底、水草、水体、水面（上下两面）、山湖背景、水花、气泡。鱼的画法不变，只给它加上水纹光斑、水雾和出水后的湿润反光。
 import * as THREE from 'three';
-import { WATER_Y, WATER_GLSL, LAKE_GLSL, NOISE_GLSL, QUAD_VERT } from './glsl.js?v=26';
-import { Post } from './post.js?v=26';
+import { WATER_Y, WATER_GLSL, LAKE_GLSL, NOISE_GLSL, QUAD_VERT } from './glsl.js?v=29';
+import { Post } from './post.js?v=29';
 
 const DIR = './assets/world/';
 const VER = new URL(import.meta.url).search; // 素材跟着代码的版本号走，更新后不会用到浏览器里存的旧图
@@ -45,7 +45,7 @@ export class WaterWorld {
     this.stage = stage;
     this.r = stage.renderer; this.scene = stage.scene; this.cam = stage.camera;
     this.realm = 'freshwater';
-    this.above = false; this.lens = 0; this.shaftK = .07; this.videoMode = false; this.quality = 2;
+    this.above = false; this.lens = 0; this.lensV = 1.5; this.cut = false; this.pov = 0; this.shaftK = .07; this.videoMode = false; this.quality = 2;
     this.time = 0; this.trash = []; this.patched = new WeakSet();
     const c3 = (v = 0) => ({ value: new THREE.Vector3(v, v, v) });
     this.u = {
@@ -78,7 +78,7 @@ export class WaterWorld {
 
   _load() {
     const L = new THREE.TextureLoader(), T = (n, srgb, rep, an = 4) => new Promise((ok) => L.load(DIR + n + '.webp' + VER, (t) => {
-      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = an; ok(this.keep(t));
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = an; this.r.initTexture(t); ok(this.keep(t)); // 加载时就解码、送进显卡：第一次出水时不会卡一下
     }, undefined, () => ok(null)));
     return Promise.all([T('caustics'), T('lake', 1, 0, 1), T('wave_mid', 0, 1, 8), T('wave_fine', 0, 1, 8), T('plants', 1), T('bubble', 1), T('splash', 1, 0, 1), this._loadBed('fresh')]).then(([ca, la, wm, wf, pl, bu, sp]) => {
       this.u.tCaus.value = ca; this.a.tLake.value = la; this.wav.tMid.value = wm; this.wav.tFine.value = wf; this.post.final.uniforms.tFine.value = wf;
@@ -130,7 +130,7 @@ export class WaterWorld {
     this._buildEnv();
     const want = this.realm, bed = await this._loadBed(p.bed);
     if (!bed || this.realm !== want || this.disposed) return;
-    this.bed.geometry = bed.geo; this.apron.geometry = bed.apron; this.apron.position.z = 2 * bed.edge; this.bed.material.uniforms.tBed.value = bed.tex; this.bed.material.uniforms.uK.value = p.bedK; this.bedPos = bed.pos; this.bed.visible = true;
+    this.bed.geometry = bed.geo; this.apron.geometry = bed.apron; this.apron.position.z = 2 * bed.edge - .14; this.bed.material.uniforms.tBed.value = bed.tex; this.bed.material.uniforms.uK.value = p.bedK; this.bedPos = bed.pos; this.bed.visible = true;
     this._placePlants();
   }
 
@@ -214,7 +214,7 @@ export class WaterWorld {
         }`
     }), -20, L_UNDER);
     this.bed.visible = false; this.floor.add(this.bed);
-    this.apron = new THREE.Mesh(this.bed.geometry, this.bed.material); this.apron.frustumCulled = false; this.apron.renderOrder = -20; this.apron.visible = false; this.apron.scale.z = -1; this.floor.add(this.apron); // 近岸一侧：把湖底镜像接出去
+    this.apron = new THREE.Mesh(this.bed.geometry, this.bed.material); this.apron.frustumCulled = false; this.apron.renderOrder = -20; this.apron.visible = false; this.apron.scale.z = -1; this.floor.add(this.apron); // 近岸一侧：把湖底镜像接出去，叠住一点，不留缝
     // 水草
     const q = new THREE.PlaneGeometry(1, 1, 2, 16); q.translate(0, .5, 0);
     const g = new THREE.InstancedBufferGeometry(); g.index = q.index; g.setAttribute('position', q.attributes.position); g.setAttribute('uv', q.attributes.uv);
@@ -442,13 +442,18 @@ export class WaterWorld {
     this.time += dt; const u = this.u, c = this.cam; u.uWT.value = this.time % 4000;
     const f = (this.time * 6) % 24; u.uCaus.value.x = Math.floor(f); u.uCaus.value.y = (Math.floor(f) + 1) % 24; u.uCaus.value.z = f % 1;
     const up = c.position.y > WATER_Y;
-    if (up !== this.above) { this.above = up; this.lens = 1; this._medium(up); if (up) this._clearRipple(this.focusX ?? 0, .5); else this.bubbles({ x: c.position.x, y: WATER_Y - .5, z: c.position.z - 1.3 }, 26, .55, .022); }
-    this.lens = Math.max(0, this.lens - rawDt * (up ? 1.9 : 1.5));
+    if (up !== this.above) { this.above = up; this.lens = this.cut ? .7 : 1; this.lensV = this.cut ? 2.4 : up ? 1.9 : 1.5; this._medium(up); if (up) this._clearRipple(this.focusX ?? 0, .5); else this.bubbles({ x: c.position.x, y: WATER_Y - .5, z: c.position.z - 1.3 }, 26, .55, .022); }
+    this.lens = Math.max(0, this.lens - rawDt * this.lensV); // 硬切时水膜一抹而过，不挡住鱼
     this.bed.material.uniforms.uBlur.value += (blur - this.bed.material.uniforms.uBlur.value) * Math.min(1, dt * 3);
     // 湖底跟着镜头挪一部分：保留前后层次，又不会露出照片拍不到的地方
     const fv = up && this.fullView;
-    this.floor.position.set(c.position.x * .55, Math.min(1.75, Math.max(-.2, (c.position.y - .02) * .75)), (c.position.z - 3.35) * .62);
-    this.apron.visible = Boolean(fv) && this.bed.visible;
+    const q = this.pov; // 鱼的第一人称：湖底不再跟着镜头往后退，往前冲才有速度；左右对准镜头、放宽一点，不露边
+    this.floor.position.set(c.position.x * (.55 + .37 * q), Math.min(1.75, Math.max(-.2, (c.position.y - .02) * (.75 - .2 * q))), (c.position.z - 3.35) * .62 * (1 - q) - 1.55 * q); this.floor.scale.x = 1 + .15 * q;
+    { // 镜头左右转的时候，湖底绕着镜头跟着转一大半，画面边上不会露出没拍到的地方
+      const d = c.getWorldDirection(this._fd ??= V3(0, 0, 0)), th = fv ? 0 : Math.atan2(-d.x, -d.z) * .74, F = this.floor, x = F.position.x - c.position.x, z = F.position.z - c.position.z, k = Math.cos(th), s = Math.sin(th);
+      F.rotation.y = th; F.position.x = c.position.x + x * k + z * s; F.position.z = c.position.z - x * s + z * k;
+    }
+    this.apron.visible = Boolean(fv || q) && this.bed.visible; // 鱼的第一人称往下看，也要接上近处的湖底
     for (const s of this.sp) { if (s.t < 0) continue; s.t += dt * 50; s.u.uF.value = s.t; const on = s.t < 39; s.a.visible = s.b.visible = on && Boolean(s.u.tS.value); if (!on) s.t = -1; }
     this._stepPools(dt);
     if (up) this._stepRipple(dt);
@@ -469,6 +474,7 @@ export class WaterWorld {
     c.updateMatrixWorld(); const up = this.above, full = Boolean(this.fullView), vid = this.videoMode && !up && this.vidEl.readyState > 1, env = [this.back, this.bed, this.plants, this.surfLow];
     this.back.material.uniforms.uAirV.value = up ? 1 : 0; this.clip.normal.set(0, 1, 0); this.clip.constant = 1e5; this.clipK.value = 0;
     F.uLens.value = this.lens; F.uExp.value = up ? 1.02 : 1.22; F.uSat.value = up ? 1.16 : 1.08; F.uBloom.value = up ? .30 : vid ? .12 : .55; F.uVig.value = up ? .26 : vid ? 0 : .42; F.uLow.value = vid ? -8 : 0;
+    F.uMood.value = this.mood ?? 0; F.uBeat.value = this.beat ?? 0; if (this.focus) F.uFocus.value.set(this.focus.x, this.focus.y);
     if (vid) { // 用户自己的背景视频：湖底、水草、水面都让位，只留鱼、钩和气泡；视频按「铺满」裁切
       const a = this.vidEl.videoWidth / this.vidEl.videoHeight / (post.main.width / post.main.height); this.vid.material.uniforms.uFit.value.set(Math.min(1, 1 / a), Math.min(1, a));
       env.forEach((m) => { m.userData.v = m.visible; m.visible = false; }); this.vid.visible = true;
