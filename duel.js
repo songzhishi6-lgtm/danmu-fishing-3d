@@ -4,8 +4,8 @@
  * 这里只管鱼怎么动、镜头放哪、气氛多紧；谁占上风由 match.js 按观众的口令算，画面上的字由 duel-hud.js 负责。
  */
 import * as THREE from 'three';
-import { WATER_Y } from './world/glsl.js?v=31';
-import { Rod } from './world/rod.js?v=31';
+import { WATER_Y } from './world/glsl.js?v=32';
+import { Rod } from './world/rod.js?v=32';
 
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -25,10 +25,12 @@ export class Duel {
   static POV = POV;
   /**
    * anglerOf(i) → 坐在 i 号钓位的观众 { key, name }，空位返回 null
+   * fit(观众) → 他的鱼够不够大、能不能上场；suit(观众, 鱼) → 上场前换成上场的样子；crowd() → 现在有多少人在场（定巨物的力气）
    * on: { phase(名称, 对阵), go(钓位号), nibble(), result({ side, over, helper }, 对阵) }
    */
-  constructor(stage, match, { anglerOf = () => null, on = {}, sfx = null, pace = 1 } = {}) {
-    Object.assign(this, { stage, match, anglerOf, on, sfx, pace });
+  constructor(stage, match, { anglerOf = () => null, on = {}, sfx = null, pace = 1, fit = () => true, suit = null, crowd = () => 1 } = {}) {
+    Object.assign(this, { stage, match, anglerOf, on, sfx, pace, fit, suit, crowd });
+    this.bossDue = false; // 下一场是全场一起拉的巨物
     stage.duel = this; this.rod = new Rod(stage);
     this.phase = 'calm'; this.t = 0; this.left = 7; this.n = 0;
     this.hold = false;  // 中场休息：先不开下一场
@@ -69,13 +71,14 @@ export class Duel {
 
   // 放掉这一场：换水域、来了金竿、小龙虾搅局
   cancel(rest = 5) {
+    if (this.card?.boss && !this.match.done) this.bossDue = true; // 巨物还没拉完就被打断：等会儿再来
     if (this.f && this.stage.fishList.includes(this.f)) this._free(this.f);
     if (this.card && ['away', 'approach', 'tease', 'leave'].includes(this.phase)) { if (this.h) this.h.lastDuel = -9; const o = this.f?.owner; if (o && !this.fled) { o.duelAt = -9; o.vol ||= this.vol; } } // 被打断、虚惊一场都不算上过场：下一场还让他们先来；鱼主人自己跑掉的除外
     if (this.h) { this.h.duel = false; this.h.tip = null; this.h.group.rotation.y = 0; }
     this.h = this.f = this.card = this.next = null; this.hush = false; this.steps.length = 0; this._drift(null); this._silent(); this.left = rest; this._to('calm');
   }
   _shade(f, k) { if (f.dark === k) return; f.dark = k; f.actor.object.traverse((o) => { if (o.material?.isMeshStandardMaterial) o.material.color.setRGB(1, 1, 1).lerp(DARK, k); }); }
-  _free(f) { this._shade(f, 0); f.aiState = 'patrol'; f.bored = rnd(14, 30); f.preferY = clamp(f.pos.y, -0.4, 0.4); f.actor.drive = null; f.actor.setMotion('swim'); }
+  _free(f) { if (f.boss) { this.stage.retire(f); return; } this._shade(f, 0); f.aiState = 'patrol'; f.bored = rnd(14, 30); f.preferY = clamp(f.pos.y, -0.4, 0.4); f.actor.drive = null; f.actor.setMotion('swim'); }
   _silent() { this.sfx?.reel(0); this.sfx?.drone(0); this.sfx?.duck(0); }
 
   // ---------- 选人、选鱼 ----------
@@ -92,10 +95,11 @@ export class Duel {
   _cast() {
     const S = this.stage, now = this.n, h = this.next ?? this._pick(), seat = h && this.anglerOf(h.id);
     if (h && S.roam && Math.abs(h.basePos.x) > 0.5) return false;
+    if (this.bossDue && h) return this._castBoss(h, seat);
     const big = (f) => BIG.has(f.spec.tier) || f.weightJin >= 6;
     let f = null, fs = -99;
     for (const q of S.fishList) {
-      const o = q.owner; if (!FREE.has(q.aiState) || q.trick?.kind === 'strike' || (o && o.key === seat?.key)) continue;
+      const o = q.owner; if (!FREE.has(q.aiState) || q.trick?.kind === 'strike' || (o && (o.key === seat?.key || !this.fit(o)))) continue;
       const fresh = o ? Math.min(3, now - (o.duelAt ?? -9)) : 0; // 有主人的鱼优先，报名的更优先，轮流来
       const s = (o ? 2.2 + fresh + (o.vol ? 6 : 0) - (o.guest ? 2 : 0) : big(q) ? 1.6 : -6) + Math.min(1.2, q.actor.length) * 0.8 + Math.random() * 1.4 - (Math.abs(q.pos.x) > 1.8 && !o?.vol ? 5 : 0); // 就近找
       if (s > fs) { fs = s; f = q; }
@@ -103,17 +107,25 @@ export class Duel {
     if (!h || !f || (fs < 0 && this.waited++ < 6)) return false;
     if (Math.abs(f.pos.x) > 1.8) S.summon(f); f.act = null;
     this.waited = 0; this.x = 0; this.look = 0; this.fled = this.scared = false;
-    if (f.owner && !big(f)) { // 小鱼的主人被点到：变成大鱼再上场
+    if (f.owner && this.suit) f = this.suit(f.owner, f) ?? f;
+    else if (f.owner && !big(f)) { // 小鱼的主人被点到：变成大鱼再上场
       const pool = S._getRealmSpecies().filter((x) => BIG.has(x.tier) && S.loadedSet.has(x.id)), spec = pool[Math.floor(Math.random() * pool.length)], e = f.owner;
       if (spec) { f = S.swapSpecies(f, spec.id); e.fish = f; }
     }
-    this.n++; this.next = null; h.duel = true; h.lastDuel = this.n; h.duelTime = S.time; this.h = h; this.f = f; const o = f.owner; if (o) { o.duelAt = this.n; this.vol = Boolean(o.vol); o.vol = false; } else this.vol = false;
+    this._start(h, f, seat); return true;
+  }
+  // 巨物：直接从最暗的地方出来，谁也没认领它
+  _castBoss(h, seat) {
+    const S = this.stage, f = S.spawnBoss(); if (!f) return false;
+    this.bossDue = false; this.waited = 0; this.x = 0; this.look = 0; this.fled = this.scared = false; this._shade(f, 1); this._start(h, f, seat, Math.max(1, this.crowd())); return true;
+  }
+  _start(h, f, seat, boss = 0) {
+    const S = this.stage; this.n++; this.next = null; h.duel = true; h.lastDuel = this.n; h.duelTime = S.time; this.h = h; this.f = f; const o = f.owner; if (o) { o.duelAt = this.n; this.vol = Boolean(o.vol); o.vol = false; } else this.vol = false;
     f.aiState = 'duel'; f.trick = null; f.pitch ??= 0; f.bank ??= 0; f.actor.setDetail('high');
     if (h.baitId === 'dough') S.setBait(h.id, 'flower');
     this.M = f.actor.getMouth(this._a).z; const b = h.basePos; this.side = b.x > 0 ? -1 : 1; // 从中间出来，扫过饵的背后，再从外侧掉头回来
-    this.card = { hook: h.id, angler: seat ? { ...seat } : null, owner: o ? { key: o.key, name: o.name } : null, species: f.spec.cn, jin: f.weightJin };
-    this.match.open({ angler: seat?.key, owner: o?.key });
-    return true;
+    this.card = { hook: h.id, angler: seat ? { ...seat } : null, owner: o ? { key: o.key, name: o.name } : null, species: f.spec.cn, jin: f.weightJin, boss: boss > 0 };
+    this.match.open({ angler: seat?.key, owner: o?.key, boss });
   }
 
   // ---------- 每帧 ----------
@@ -169,7 +181,7 @@ export class Duel {
         if (this.phase === 'snap') { if (this.t > 1.5) this._settle('f'); break; }
         if (this.t > 0.6) this.hush = false; // 亮结果的时候鱼群就往回游，画面不会空着
         if (this.t > 1.6) this._drift(null);
-        if (this.t > 4.6) { this.card = null; this.left = rnd(12, 17) / this.pace; this._to('calm'); }
+        if (this.t > (this.card?.boss ? 7 : 4.6)) { this.card = null; this.left = rnd(12, 17) / this.pace; this._to('calm'); }
         break;
       }
     }
@@ -223,8 +235,8 @@ export class Duel {
 
   // ---------- 试探 ----------
   _tease() {
-    const S = this.stage, n = this.vol ? 1 : [1, 2, 2, 3][Math.floor(Math.random() * 4)], p = this.pace, q = [], r = Math.random();
-    this.real = this.vol || this.lied || Math.random() < S.params.biteProb + 0.08; this.gape = 0; this.stare = 0; this.look = 0;
+    const S = this.stage, n = this.card?.boss ? 2 : this.vol ? 1 : [1, 2, 2, 3][Math.floor(Math.random() * 4)], p = this.pace, q = [], r = Math.random();
+    this.real = this.card?.boss || this.vol || this.lied || Math.random() < S.params.biteProb + 0.08; this.gape = 0; this.stare = 0; this.look = 0;
     for (let i = 0; i < n; i++) q.push({ k: 'creep', d: (rnd(1.4, 2.0) + (i === 1 ? 0.4 : 0)) / p, cut: VIEWS[i] }, { k: 'eye', d: rnd(0.8, 1.4) / p }, { k: 'peck', d: 0.46 }, { k: 'back', d: rnd(1.0, 1.5) / p });
     if (this.real) q.push({ k: 'hush', d: rnd(1.2, 1.9), cut: n === 1 ? (r < (this.card?.owner ? 0.7 : 0.45) ? 'fish' : 'float') : r < 0.8 ? 'float' : 'face' }); else q.push({ k: 'creep', d: 1.2, cut: 'face' }, { k: 'stare', d: 1.0 });
     this.steps = q; this.h.group.rotation.y = this.side > 0 ? 0 : Math.PI; this._to('tease');
@@ -250,7 +262,7 @@ export class Duel {
   }
   // 鱼主人自己决定：咬，还是走（正在啄的那半秒说走，啄完马上走）
   bite() { if (this.phase !== 'tease') return false; this.real = true; if (this.steps[0]?.k !== 'hush' && this.steps[0]?.k !== 'peck') this._bolt(); return true; }
-  flee(own = false) { if (this.phase !== 'tease') return false; if (this.steps[0]?.k === 'peck') { this.scared = own ? 'own' : 'other'; return true; } this.scared = false; this.steps.length = 0; this.stare = 0; this.lied = true; this.fled = own; // 被小龙虾吓跑的，不算它上过场
+  flee(own = false) { if (this.phase !== 'tease' || this.card?.boss) return false; if (this.steps[0]?.k === 'peck') { this.scared = own ? 'own' : 'other'; return true; } this.scared = false; this.steps.length = 0; this.stare = 0; this.lied = true; this.fled = own; // 被小龙虾吓跑的，不算它上过场
     this.sfx?.drone(0); this._to('leave'); return true; }
 
   // ---------- 咬死 ----------

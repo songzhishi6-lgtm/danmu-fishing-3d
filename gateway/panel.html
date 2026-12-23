@@ -32,6 +32,7 @@
     li span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } li b { overflow-wrap: anywhere; font-weight: 500; }
     code { background: #0b1719; padding: 2px 6px; border-radius: 5px; font-size: 13px; overflow-wrap: anywhere; }
     p { margin: 8px 0 0; color: var(--dim); }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; } th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); font-weight: 500; } th { color: var(--dim); font-size: 13px; } th:first-child, td:first-child { text-align: left; }
     @media (max-width: 560px) { li { grid-template-columns: 5em 3em 1fr; } li b { grid-column: 1 / -1; } }
   </style>
 </head>
@@ -64,9 +65,15 @@
       </div>
       <div class="row"><small>站队</small><button data-c="鱼">鱼（当鱼）</button><button data-c="钓手">钓手</button><button data-c="1">1 号钓位</button><button data-c="2">2</button><button data-c="3">3</button><button data-c="4">4</button></div>
       <div class="row"><small>对决</small><button data-c="拉">拉（帮钓手）</button><button data-c="冲">冲（帮鱼）</button><button data-c="咬">咬（鱼主人上场）</button><button data-c="跑">跑（鱼主人溜走）</button></div>
-      <div class="row"><small>平时</small><button data-c="锦鲤">锦鲤</button><button data-c="草鱼">草鱼</button><button data-c="转圈">转圈</button><button data-c="蚯蚓怎么卖">蚯蚓怎么卖</button><button data-c="蚯蚓粪多少钱">蚯蚓粪多少钱</button></div>
+      <div class="row"><small>平时</small><button data-c="喂">喂（养自己的鱼）</button><button data-c="我的鱼">我的鱼</button><button data-c="锦鲤">锦鲤</button><button data-c="草鱼">草鱼</button><button data-c="转圈">转圈</button><button data-c="蚯蚓怎么卖">蚯蚓怎么卖</button><button data-c="蚯蚓粪多少钱">蚯蚓粪多少钱</button></div>
       <div class="row"><small>礼物</small><button data-g="小心心,1">红蚯蚓</button><button data-g="小心心,10">红蚯蚓 ×10</button><button data-g="棒棒糖,1">打重窝</button><button data-g="墨镜,1">金竿特效</button><button data-g="小龙虾,1">小龙虾</button></div>
       <div class="row"><small>其他</small><button data-t="like">点赞 ×10</button><button data-t="enter">进直播间</button><button data-t="follow">关注</button><button data-t="share">分享</button><button id="busy" aria-pressed="false">自动热场</button></div>
+    </section>
+
+    <section>
+      <h2>留人情况（最近 7 天，不算模拟观众）</h2>
+      <table><thead><tr><th>日期</th><th>互动过的人</th><th>第一次来</th><th>老朋友</th><th>平均待多久</th><th>喂鱼次数</th></tr></thead><tbody id="days"><tr><td colspan="6">还没有数据</td></tr></tbody></table>
+      <p>「老朋友」是以前来过、今天又来的人，这个数往上走，说明留得住。「平均待多久」从一个人第一次开口算到最后一次开口，只看不说话的人不在里面。</p>
     </section>
 
     <section>
@@ -84,7 +91,7 @@
   <script>
     const $ = (id) => document.getElementById(id);
     const NAMES = ['黔山钓叟', '小七爱钓鱼', '夜钓阿伟', '不空军不回家', '芒果冰', '老周的鱼竿', '水库守夜人', '一只橘猫', '钓鱼佬小陈', '晚风', '苗岭阿妹', '七星漂', '菜园子张姐', '江边老李', '喝茶的鱼'];
-    const LINES = ['这水也太真了', '锦鲤', '刚进来，这是游戏吗', '鱼', '3', '哈哈哈那条好肥', '转圈', '钓手', '老板蚯蚓怎么卖', '草鱼', '2', '咬', '好解压', '鲫鱼', '1', '这光影绝了', '4', '黄辣丁', '蚯蚓粪能种菜吗', '鱼'];
+    const LINES = ['这水也太真了', '喂', '喂', '喂', '我的鱼', '锦鲤', '刚进来，这是游戏吗', '鱼', '3', '哈哈哈那条好肥', '转圈', '钓手', '老板蚯蚓怎么卖', '草鱼', '2', '咬', '好解压', '鲫鱼', '1', '这光影绝了', '4', '黄辣丁', '蚯蚓粪能种菜吗', '鱼'];
     const SHOUT = { a: ['拉', '拉', '拉拉拉', '稳住', '收线'], f: ['冲', '冲', '冲冲冲', '快跑', '甩掉它'] }; // 一半人帮钓手，一半人帮鱼
     const pick = (a) => a[Math.floor(Math.random() * a.length)];
     let seq = Date.now(), lastName = '';
@@ -129,7 +136,11 @@
       }
     }
     const setUrl = (ws) => { const url = `${location.origin}/game/live.html?live=1&ws=ws://${location.host}${ws}&win=5`; if ($('url').textContent !== url) { $('url').textContent = url; $('open').href = url; } };
-    setUrl('/douyin'); tick(); setInterval(tick, 1500);
+    async function days() {
+      let L; try { L = await (await fetch('/days')).json(); } catch { return; } if (!Array.isArray(L) || !L.length) return;
+      $('days').replaceChildren(...L.slice(-7).reverse().map((d) => { const tr = document.createElement('tr'); for (const t of [d.d, d.talk, d.fresh, Math.max(0, d.talk - d.fresh), d.visits ? `${(d.mins / d.visits).toFixed(1)} 分钟` : '–', d.feeds]) { const td = document.createElement('td'); td.textContent = t; tr.append(td); } return tr; }));
+    }
+    setUrl('/douyin'); tick(); setInterval(tick, 1500); days(); setInterval(days, 30000);
   </script>
 </body>
 </html>

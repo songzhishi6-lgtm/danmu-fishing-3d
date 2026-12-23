@@ -110,7 +110,7 @@ const send = (res, code, body, type = 'application/json; charset=utf-8') => { re
 
 // ---------- 游戏页面（只读，只给本机；网关目录里只放行网页要用的那一个文件，配置和密钥不外露） ----------
 const ROOT = path.resolve(DIR, '..'), OPEN = new Set(['assets', 'models', 'vendor', 'world']);
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary', '.bin': 'application/octet-stream', '.mp4': 'video/mp4', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary', '.bin': 'application/octet-stream', '.mp4': 'video/mp4', '.mp3': 'audio/mpeg', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
 function serveGame(req, res, url) {
   let rel; try { rel = decodeURIComponent(url.slice('/game/'.length)) || 'live.html'; } catch { return send(res, 400, { err: 'bad path' }); }
   const f = path.resolve(ROOT, rel), inside = path.relative(ROOT, f), parts = inside.split(path.sep), type = MIME[path.extname(f).toLowerCase()];
@@ -127,6 +127,16 @@ function serveGame(req, res, url) {
   });
 }
 
+// ---------- 养鱼簿：观众的鱼存一份在硬盘上，清了直播软件的缓存、换了电脑都还在（data/fish-book.json，只有昵称和编号） ----------
+const BOOK = path.resolve(process.env.FISH_BOOK || path.join(DIR, 'data', 'fish-book.json')); let bookBusy = Promise.resolve();
+const readBook = () => fs.promises.readFile(BOOK, 'utf8').then((t) => { JSON.parse(t); return t; }).catch(() => fs.promises.readFile(`${BOOK}.bak`, 'utf8').then((t) => { JSON.parse(t); return t; }).catch(() => 'null')); // 主文件坏了就用备份
+async function writeBook(text) {
+  const d = JSON.parse(text); if (d?.v !== 1 || !Array.isArray(d.all)) throw new Error('不是养鱼簿');
+  await fs.promises.mkdir(path.dirname(BOOK), { recursive: true }); const old = await fs.promises.stat(`${BOOK}.bak`).catch(() => null);
+  if (!old || Date.now() - old.mtimeMs > 12 * 3600e3) await fs.promises.copyFile(BOOK, `${BOOK}.bak`).catch(() => {}); // 每半天留一份备份
+  await fs.promises.writeFile(`${BOOK}.tmp`, text); await fs.promises.rename(`${BOOK}.tmp`, BOOK); // 先写完再换名：写到一半断电也不会坏
+}
+
 const server = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0];
   try {
@@ -141,6 +151,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url === '/') return send(res, 200, fs.readFileSync(path.join(DIR, 'panel.html')), 'text/html; charset=utf-8');
     if ((req.method === 'GET' || req.method === 'HEAD') && url.startsWith('/game/')) return serveGame(req, res, url);
     if (req.method === 'GET' && url === '/status') return send(res, 200, { ...stat, uptimeSec: Math.round((Date.now() - stat.startedAt) / 1000), official: Boolean(cfg.officialSecret), ws: wsPath });
+    if (url === '/book' && req.method === 'GET') return send(res, 200, await readBook());
+    if (url === '/days' && req.method === 'GET') return send(res, 200, JSON.parse(await readBook())?.days ?? []); // 控制面板用：每天来了多少人、留了多久
+    if (url === '/book' && req.method === 'PUT') {
+      if (!String(req.headers['content-type']).startsWith('application/json')) return send(res, 415, { err: 'json only' });
+      const t = await readBody(req, 4 << 20), job = bookBusy.then(() => writeBook(t)); bookBusy = job.catch(() => {}); await job; return send(res, 200, { ok: true });
+    }
     if (req.method === 'POST' && url === '/sim') {
       if (!String(req.headers['content-type']).startsWith('application/json')) return send(res, 415, { err: 'json only' });
       const n = accept(normalizeMessage(await readBody(req, 1 << 18)), '模拟'); return send(res, 200, { accepted: n, clients: clients.size });

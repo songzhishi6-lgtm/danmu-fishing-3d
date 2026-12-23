@@ -1,15 +1,16 @@
-import { FishStage, BAIT_CONFIG, SPOT_DEFS, PHONE } from './fish-stage.js?v=31';
-import { SoundFX } from './sound-fx.js?v=31';
-import { DouyinBridge } from './douyin-bridge.js?v=31';
-import { ViewerFish } from './viewer-fish.js?v=31';
-import { Match } from './match.js?v=31';
-import { Duel } from './duel.js?v=31';
-import { Social } from './fish-social.js?v=31';
-import { DuelHud, BOT, slowWorms } from './duel-hud.js?v=31';
-import { screenName } from './gateway/live-events.js?v=31';
+import { FishStage, BAIT_CONFIG, SPOT_DEFS, PHONE } from './fish-stage.js?v=32';
+import { SoundFX } from './sound-fx.js?v=32';
+import { DouyinBridge } from './douyin-bridge.js?v=32';
+import { ViewerFish } from './viewer-fish.js?v=32';
+import { FishBook, FIGHT, titleOf, jin } from './fish-book.js?v=32';
+import { Match } from './match.js?v=32';
+import { Duel } from './duel.js?v=32';
+import { Social } from './fish-social.js?v=32';
+import { DuelHud, BOT, slowWorms } from './duel-hud.js?v=32';
+import { screenName } from './gateway/live-events.js?v=32';
 
 // 正式开播：live.html?live=1&ws=ws://127.0.0.1:9001/douyin&win=5
-// 关闭一切模拟数据，自动进入纯净画面并连接网关
+// 关闭一切模拟数据，自动进入纯净画面并连接网关；boss = 每隔几分钟来一条全场一起拉的巨物（0 = 不要）
 // win = 先到几分赢下一局；pace = 节奏快慢（1 是标准，0.8 更慢，1.3 更快）；top = 画面上方给抖音界面留多高（按 960 高算）
 const QUERY = new URLSearchParams(location.search);
 const PROD = QUERY.has('live');
@@ -23,7 +24,7 @@ const PRODUCTS = [
   { id: 3, title: '纯牛粪高有机质蚯蚓粪', price: '29.9' }
 ];
 const MOCK_USERS = ['野钓老王', '贵州阿强', '江南夜钓人', '爱养花的李姐', '杭州阿明', '阳台种菜叔', '不挂底不回家', '海钓小周'];
-const MOCK_LINES = ['这水也太真了', '锦鲤', '鱼', '我那条鱼呢', '转圈', '哈哈哈那条好肥', '草鱼', '刚进来，这是游戏吗', '好解压', '鲫鱼', '咬', '这光影绝了'];
+const MOCK_LINES = ['喂', '喂', '喂', '喂蚯蚓', '我的鱼', '这水也太真了', '锦鲤', '鱼', '我那条鱼呢', '转圈', '哈哈哈那条好肥', '草鱼', '刚进来，这是游戏吗', '好解压', '鲫鱼', '咬', '这光影绝了'];
 const MOCK_CALLS = ['拉', '拉拉拉', '冲', '冲啊', '稳住', '快跑', '拉', '冲'];
 
 const $ = (id) => document.getElementById(id);
@@ -72,6 +73,13 @@ const state = {
   laterIn: 0,
   chipX: [68, 203, 337, 472], // 四个钓位头像的横坐标：和下面的水路图对齐
   boats: [0, 0, 0, 0],        // 每个钓位离镜头有多近（1 = 就在眼前），用来调明暗
+  feeds: [],    // 画面正紧张时喂的：鱼已经长了，蚯蚓等平静了再落下来：{ v, r }
+  feedIn: 0,
+  bossAt: Infinity, bossCall: 0, // 下一条巨物什么时候来
+  boardT: 0,    // 排行还要亮几秒
+  gains: [], gainIn: 0, // 一场打完，各人的鱼长了多少：一条条飘出来
+  boardOn: false,
+  overAt: -99,  // 上次说「谁超过了谁」
 };
 
 // ==================== 3. 初始化 FishStage + SoundFX ====================
@@ -151,7 +159,7 @@ const stage = new FishStage(threeCanvas, {
     const user = angler(rawUser, hookId);
     if (!isDuel) sfx.playCatch(isGiant); // 对决有自己的胜负音效
     state.caughtCount++;
-    recordLeaderboard(rawUser, weightJin);
+    if (!duel.card?.boss || !isDuel) recordLeaderboard(rawUser, weightJin); // 全场一起拉的巨物不算个人的
     if (weightJin >= 18) applyProduct(1);
     else if (state.caughtCount >= 16) applyProduct(2);
 
@@ -298,6 +306,78 @@ function triggerLike({ count = 1, users = null } = {}) {
 
 const asViewer = (u) => (typeof u === 'string' ? { key: u, name: u } : u);
 
+// ---- 养鱼：人人有一条自己的鱼，喂红蚯蚓就长大，走了还在，回来认得出 ----
+const book = new FishBook();
+const fishOf = (p) => book.species(p, stage.realm);
+const quietNow = () => !state.half && (duel.phase === 'calm' || duel.phase === 'away' || (duel.phase === 'rest' && duel.t > 2.6)) && !stage.showcase && !stage.hooks.some((h) => h.hooked?.cinematic);
+// 给他看的卡片：现在多大、排第几、下一个小目标是什么
+function fishCard(p, r = null) {
+  const id = fishOf(p), t = titleOf(id, p.w), no = book.rank(p.key), g = book.goal(p, id);
+  if (r?.unlocked) return { main: `长到 ${jin(p.w)} 斤，能上场了`, sub: '发「咬」，下一个上场就是它', k: 1 };
+  if (r?.up) return { main: `长成${t}了，${jin(p.w)} 斤`, sub: g.text, k: g.k };
+  return { main: `${t} ${jin(p.w)} 斤${no && p.w >= FIGHT ? ` · 第 ${no} 名` : ''}`, sub: g.text, k: g.k };
+}
+// 他开口了（或进来了）：新来的给一条鱼苗，回来的把原来那条还给他
+function meet(v, { quietly = false } = {}) {
+  const m = book.meet(v), p = m.p; if (quietly || seatOf(v.key) >= 0) return m;
+  if (m.kind === 'new') crowd.card(v, () => ({ main: `养了一条${titleOf(fishOf(p), p.w)} ${jin(p.w)} 斤`, sub: '发「喂」，喂它红蚯蚓就长大', k: p.w / FIGHT }), 1.6);
+  else if (m.kind === 'back') crowd.card(v, welcomeBack(m), 0.4);
+  return m;
+}
+function welcomeBack({ p, hours, grew }) {
+  const far = hours >= 36 ? `${Math.round(hours / 24)} 天` : hours >= 1 ? `${Math.round(hours)} 小时` : '', no = book.rank(p.key);
+  return { title: p.streak > 1 ? `${p.name} 回来了 · 连着第 ${p.streak} 天` : `${p.name} 回来了`, main: `你的${titleOf(fishOf(p), p.w)} ${jin(p.w)} 斤${no && p.w >= FIGHT ? ` · 第 ${no} 名` : ''}`, sub: grew >= 0.1 && far ? `不在的 ${far}，它自己长了 ${jin(grew)} 斤` : book.goal(p, fishOf(p)).text, k: book.goal(p, fishOf(p)).k };
+}
+// 「喂」：先记账，再让蚯蚓落下来；正在搏鱼就先在旁边报一声，等平静了再补上画面
+function feed(v) {
+  const m = meet(v, { quietly: true }), r = book.feed(v.key); if (seatOf(v.key) < 0) crowd.adopt(v);
+  if (!r.ok) { if (calling()) hud.cheer('f', v.name, `${r.wait} 秒后再喂`); else crowd.say(v, `刚吃过，${r.wait} 秒后再喂`, { tone: 'event' }); return; }
+  if (r.passed) overtake(m.p, r.passed);
+  if (quietNow()) serve(v, r); else { const L = state.feeds, o = L.find((x) => x.v.key === v.key); if (o) { o.r.gain += r.gain; o.r.up ||= r.up; o.r.unlocked ||= r.unlocked; } else { L.push({ v, r }); if (L.length > 12) L.shift(); } if (calling()) hud.cheer('f', v.name, `喂 +${jin(r.gain)}斤`); }
+}
+function serve(v, r) {
+  const e = seatOf(v.key) < 0 ? crowd.adopt(v) : null, done = () => {
+    const p = book.get(v.key); if (!p) return; if (e?.fish && crowd.owners.get(v.key) === e) crowd.grown(e); crowd.gain(v.key, `+${jin(r.gain)}斤`); sfx.bubble?.(0.9);
+    if (r.up) { if (e?.fish && stage.fishList.includes(e.fish)) stage.gifts.shine(e.fish); sfx.playCatch(false); }
+    crowd.card(v, () => fishCard(p, r), 1.6);
+  };
+  if (!e?.fish) { done(); return; }
+  e.w ??= Math.max(0.5, book.get(v.key).w - r.gain); crowd.settle(e); if (social.command(e.fish, 'show')) e.fish.act.food = (f, side) => { const w = stage.gifts.feed(f, done, side); if (w) sfx.playPlop(); else done(); return w; }; else done(); // 游到镜头前来吃，主人看得清
+}
+function playFeeds(dt) { if (state.feeds.length && (state.feedIn -= dt) <= 0 && quietNow() && stage.assetsReady) { state.feedIn = 0.7; const { v, r } = state.feeds.shift(); serve(v, r); } }
+function overtake(p, q) { // 前十名里有人被超过：说一声，两边都有事做
+  const no = book.rank(p.key); if (!no || no > 10 || p.w < FIGHT || state.time - state.overAt < 9 || duel.phase !== 'calm') return;
+  state.overAt = state.time; state.notice = { text: `${p.name} 的鱼超过了 ${q.name}，排到第 ${no}`, until: state.time + 3.4 };
+}
+// 一场打完：喊过的人，鱼都长一点；赢的一队长得多，上场的和坐钓位的最多
+function reward(r, card) {
+  for (const [key, w] of match.who) {
+    if (!w.n || !book.get(key)) continue; const star = key === card?.owner?.key || key === card?.angler?.key, won = r.boss ? r.side === 'a' : w.side === r.side;
+    const g = book.grow(key, r.boss ? (won ? 1.6 : 0.6) : (won ? 0.9 : 0.35) * (star ? 1.8 : 1)); state.gains.push({ key, text: `+${jin(g.gain)}斤` }); if ((g.up || g.unlocked) && crowd.owners.has(key)) crowd.card({ key, name: w.name }, () => fishCard(book.get(key), g), 1);
+  }
+  const o = card?.owner; if (o && !match.who.has(o.key) && book.get(o.key)) { const g = book.grow(o.key, r.side === 'f' ? 1.2 : 0.5); state.gains.push({ key: o.key, text: `+${jin(g.gain)}斤` }); }
+  if (state.gains.length > 60) state.gains.length = 60;
+}
+function playGains(dt) { if (state.gains.length && (state.gainIn -= dt) <= 0 && quietNow()) { state.gainIn = 0.16; const g = state.gains.shift(); crowd.gain(g.key, g.text); } }
+
+// ---- 巨物来袭：每隔一阵来一条，全场一起拉；画面上一直看得到还有多久 ----
+const BOSS = num('boss', 12, 0, 120) * 60;
+if (BOSS) state.bossAt = Math.min(BOSS, 300);
+function tickBoss() {
+  if (!BOSS) return; const left = state.bossAt - state.time, busy = duel.bossDue || duel.card?.boss; hud.bossIn = busy ? 0 : left;
+  if (busy) return;
+  if (left < 60 && state.bossCall !== state.bossAt && duel.phase === 'calm' && !state.half && !state.notice) { state.bossCall = state.bossAt; state.notice = { text: left > 8 ? `巨物还有 ${Math.ceil(left / 5) * 5} 秒就来，全场一起拉` : '巨物就要来了，全场一起拉', until: state.time + 4.5 }; }
+  if (left <= 0 && !state.half) { duel.bossDue = true; duel.hurry(4); }
+}
+
+// ---- 谁的鱼最大：平静的时候亮几秒，和基地小窗轮着来 ----
+const boardRows = (n) => book.top(n).map((p, i) => ({ no: i + 1, name: p.name, title: titleOf(fishOf(p), p.w), w: jin(p.w) }));
+function tickBoard(dt) {
+  if (state.half) return; if (state.boardT > 0) state.boardT -= dt;
+  const show = state.boardT > 0 && duel.phase === 'calm' && $('base-pip-card').hidden && $('gift-combo').hidden && stage.cameraMode !== 'aerial' && book.top(2).length > 1;
+  if (show !== state.boardOn) { state.boardOn = show; hud.board(show ? boardRows(5) : null, false, '发「喂」，你的鱼也能上榜'); }
+}
+
 const SENT = { flower: '送红蚯蚓', lollipop: '打重窝', sunglasses: '送金竿', crayfish: '放小龙虾' };
 // 大鱼正在咬、正在搏，付费金竿正在出鱼，或者中场：这时候撒的饵看不清，还会挡住关键画面
 const tense = () => Boolean(state.half) || !['calm', 'away'].includes(duel.phase) || stage.hooks.some((h) => h.hooked?.cinematic);
@@ -328,6 +408,7 @@ function triggerGift(who, giftId, hookIdx = state.selectedHook, count = 1) {
   showGiftCombo(user, cfg.name, cfg.icon, count);
   pushComment(user, `在 ${hookIdx + 1} 号钩换上${cfg.name}`, giftId !== 'dough');
   if (tense()) putOff(v, giftId, hookIdx, count); else dropGift({ name: user, giftId, hookIdx, count });
+  if (giftId === 'flower') { meet(v, { quietly: true }); if (book.hungryIn(book.get(v.key)) === 0) feed(v); } // 送红蚯蚓算喂了一次，和免费的一样：花钱买不来更大的鱼
 }
 
 // 先记下：同一个人送的同一种饵并成一份；攒得太多时，后面的人和前面同一种饵并在一起，名字已经在画面上谢过了
@@ -423,6 +504,21 @@ const SAVE_KEY = 'danmu-fishing-live-v1';
 const today = () => new Date().toLocaleDateString('sv');
 let saveDay = today();
 
+// 养鱼簿单独存：本机浏览器一份，网关再写一份到硬盘（清了浏览器缓存也不会丢）。demo 页只记「我」自己
+const BOOK_KEY = PROD ? 'danmu-fishing-book-v1' : 'danmu-fishing-book-demo', BOOK_URL = PROD && location.pathname.startsWith('/game/') ? '/book' : '';
+let bookReady = false, bookIn = 20;
+async function loadBook() {
+  let a = null, b = null; try { a = JSON.parse(localStorage.getItem(BOOK_KEY)); } catch { /* 没有存过，或者存坏了 */ }
+  if (BOOK_URL) try { const r = await fetch(BOOK_URL, { signal: AbortSignal.timeout(4000) }); if (r.ok) b = await r.json(); } catch { /* 网关没开：用浏览器里那份 */ }
+  try { book.load((b?.at ?? 0) > (a?.at ?? 0) ? b : a); } catch (e) { console.error('[养鱼簿] 读不出来，重新开始', e); }
+  bookReady = true;
+}
+function saveBook(leaving = false) {
+  if (!bookReady || (!book.dirty && !leaving)) return; const d = book.save(); if (!PROD) d.all = d.all.filter((r) => r[0] === 'self');
+  const t = JSON.stringify(d); try { localStorage.setItem(BOOK_KEY, t); } catch { /* 存不下：网关那份还在 */ }
+  if (BOOK_URL) fetch(BOOK_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: t }).catch(() => { book.dirty = true; });
+}
+
 function saveProgress() {
   if (!PROD) return;
   const inFlight = stage.hooks.filter((h) => h.hooked?.paid || h.strike?.paidUser).map((h) => ({ user: h.hooked?.user || h.strike.paidUser, hookIdx: h.id }));
@@ -435,6 +531,7 @@ function saveProgress() {
       match: state.half && !state.half.done ? { a: 0, f: 0, no: match.no + 1 } : match.save(), // 中场时刷新：直接进下一局
       strikes: [...inFlight, ...stage.owed, ...state.strikeQueue],
       later: state.later,
+      bossLeft: BOSS ? Math.max(20, Math.round(state.bossAt - state.time)) : null, // 刷新以后接着倒数，不重新等
       giftNo: bridge.lastGift // 播到第几个礼物；刷新后网关从这里往后补发
     }));
   } catch { /* 存储不可用时不影响直播 */ }
@@ -448,7 +545,7 @@ function loadProgress() {
     state.strikeQueue.push(...(d.strikes || [])); // 未兑现的付费神竿跨天也保留
     state.later.push(...(d.later || []));
     bridge.resumeFrom(d.giftNo);
-    match.load(d.match);
+    match.load(d.match); if (BOSS && Number.isFinite(d.bossLeft)) state.bossAt = state.time + Math.min(BOSS, Math.max(20, d.bossLeft));
     if (d.day !== saveDay) return;
     state.leaderboard = new Map(d.leaderboard);
     state.likesCount = d.likesCount || 0;
@@ -472,7 +569,7 @@ function hookOf(v) {
 
 // ---- 观众鱼、气泡、礼物标签 ----
 const chipY = () => TOP + 68;
-const crowd = new ViewerFish(stage, { seatOf, chipY, seatX: (i) => state.chipX[i] });
+const crowd = new ViewerFish(stage, { book, quiet: quietNow, seatOf, chipY, seatX: (i) => state.chipX[i] });
 // 鱼和鱼的来往：人机鱼自己会说话；观众的鱼只写一行谁找谁，不替主人开口
 const social = new Social(stage, {
   sfx, say: (f, text) => crowd.chat(f, text),
@@ -486,8 +583,8 @@ function placeOf(text) {
   return PLACES.findIndex((r) => r.test(m[1]));
 }
 const HINTS = {
-  freshwater: ['发「鱼」，变成水里的一条鱼', '发 1~4，坐上钓位当钓手', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「锦鲤」「草鱼」，换成那种鱼', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到石洞那边', '有鱼了发「咬」，下一个上场就是你'],
-  marine: ['发「鱼」，变成水里的一条鱼', '发 1~4，坐上钓位当钓手', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「真鲷」「金枪鱼」，换成那种鱼', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到沉船那边', '有鱼了发「咬」，下一个上场就是你']
+  freshwater: ['发「喂」，在水里养一条自己的鱼', '发 1~4，坐上钓位当钓手', '发「喂」，喂它红蚯蚓就长大', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「我的鱼」，看它几斤、排第几', '发「锦鲤」「草鱼」，换成那种鱼', '发「喂」，在水里养一条自己的鱼', '长到 3 斤发「咬」，下一个上场就是你', '鱼会一直留着，下次来接着养', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到石洞那边'],
+  marine: ['发「喂」，在水里养一条自己的鱼', '发 1~4，坐上钓位当钓手', '发「喂」，喂它红蚯蚓就长大', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「我的鱼」，看它几斤、排第几', '发「真鲷」「金枪鱼」，换成那种鱼', '发「喂」，在水里养一条自己的鱼', '长到 3 斤发「咬」，下一个上场就是你', '鱼会一直留着，下次来接着养', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到沉船那边']
 };
 
 // ==================== 6. 鱼对钓鱼佬 ====================
@@ -495,14 +592,16 @@ const HINTS = {
 const match = new Match({ win: num('win', 5, 1, 50) });
 const duel = new Duel(stage, match, {
   anglerOf: (i) => (seats[i] ? { key: seats[i].key, name: seats[i].user } : null), sfx, pace: num('pace', 1, 0.5, 2),
+  fit: (o) => (book.get(o.key)?.w ?? 0) >= FIGHT, suit: (o, f) => crowd.suit(o, f), crowd: () => book.here(180),
   on: {
     go: (i) => { if (!state.notice) state.notice = { text: `游向 ${i + 1}号 · ${stage.spotName(i)}`, until: state.time + 3.2 }; },
     phase: (p, card) => {
       hud.phase(p, card);
-      if (p === 'calm' && duel.n && duel.n % 3 === 2 && !state.half) basePip(8); // 每隔几场，平静的时候放几秒基地画面
+      if (p === 'calm' && duel.n && !state.half) { if (duel.n % 3 === 2) basePip(8); else state.boardT = 9; } // 每隔几场，平静的时候放几秒基地画面；其余时候亮排行
     },
     result: (r, card) => {
-      hud.result(r, card); sfx.result(r.side);
+      reward(r, card); const own = card?.owner?.name; hud.result(r, card, r.boss ? (r.n ? `出力的 ${r.n} 人，鱼都长了一截` : `${Math.round(BOSS / 60)} 分钟后它还会来`) : r.side === 'a' && own ? `${own} 的鱼放回水里，接着长` : duel.n % 2 ? '喊过的人，自己的鱼都长了一点' : ''); sfx.result(r.side);
+      if (r.boss) { state.bossAt = state.time + BOSS; if (r.side === 'a') spawnFireworks(W * 0.5, 260, 60); }
       const s = card && seats[card.hook]; if (s && s.key === card.angler?.key) { s.played = true; s.until = seatQueue.length ? state.time + SEAT_AFTER : Math.max(s.until, state.time + SEAT_SECONDS); }
       if (r.side === 'a') spawnFireworks(W * 0.5, 330, 40, ['#ffd98a', '#ffb84d', '#fff4d6']); else spawnFireworks(W * 0.5, 330, 40, ['#8ff3e4', '#4fd6c6', '#e8fffa']);
       if (r.over) { duel.hold = true; state.half = { t: -4.4, win: r.side, done: false }; }
@@ -514,13 +613,14 @@ const hud = new DuelHud($('hud'), { match, duel, top: TOP, sfx });
 const tensionOff = () => duel.phase !== 'calm'; // 对决有自己的对阵条，旧的张力条只给金竿和小鱼用
 const calling = () => ['approach', 'tease', 'strike', 'fight'].includes(duel.phase); // 这时候喊的「拉」「冲」才算数
 
-const HALF = { board: 6.2, ad: 22.6, end: 26 }; // 中场：先亮结果，再放基地实拍，最后开下一局
+const HALF = { board: 6.2, ad: 21.2, rank: 27.4, end: 30.6 }; // 中场：先亮结果，再放基地实拍，然后看谁的鱼最大，最后开下一局
 function tickHalf(dt) {
   const h = state.half; if (!h) return;
   const was = h.t, hit = (x) => was < x && h.t >= x; h.t += dt;
-  if (hit(0)) hud.round(h.win);
+  if (hit(0)) { hideBasePip(); hud.round(h.win); }
   if (hit(HALF.board)) { hud.ad(state.adNo++ % 2 ? 'soil' : 'worm'); applyProduct(state.adNo % 2 ? 0 : 2); }
-  if (hit(HALF.ad)) { hud.ad(''); match.nextRound(); h.done = true; hud.next(match.no); saveProgress(); }
+  if (hit(HALF.ad)) { hud.ad(''); hud.board(boardRows(8), true, '发「喂」养一条自己的鱼，下次来还在'); }
+  if (hit(HALF.rank)) { hud.board(null); state.boardOn = false; match.nextRound(); h.done = true; hud.next(match.no); saveProgress(); }
   if (h.t >= HALF.end) { state.half = null; hud.next(0); duel.hold = false; duel.left = 3; }
 }
 
@@ -542,6 +642,7 @@ function answerAsk() {
 // 对决里的口令。返回 true = 已经算进比赛，不用再当聊天显示
 const RUN = /^(?:跑(?!步)|溜|逃|撤|[走闪](?:了|吧|人|$)|[不别](?:咬|吃)|不上当)/; // 鱼的主人在试探时这么说：这口不咬。「冲」「快跑」只算给鱼队攒劲
 function campWord(v, text) {
+  if (match.boss) meet(v, { quietly: true });
   if (duel.phase === 'tease' && duel.card?.owner?.key === v.key && RUN.test(text)) { duel.flee(true); hud.cheer('f', v.name, '溜了！'); return true; }
   const c = match.parse(v.key, text); if (!c) return false;
   if (c.team) {
@@ -553,6 +654,7 @@ function campWord(v, text) {
   if (!calling()) return duel.phase !== 'calm' && duel.phase !== 'away' || (duel.phase === 'calm' && duel.n > 0 && duel.t < 6); // 直播有延迟：打完以后几秒还会有人在喊，不算数也不当聊天
   const card = duel.card, mine = card?.owner?.key === v.key, seat = card?.angler?.key === v.key;
   const k = match.cheer(v, c.side, 1, state.time); if (!k) return true; // 喊得太快，这一声不算
+  if (match.boss) { hud.cheer(match.who.size % 2 ? 'a' : 'f', v.name, '拉！'); if (Math.random() < 0.4) duel.pump(); return true; }
   if (!match.sideOf(v.key)) match.join(v.key, c.side);
   hud.cheer(c.side, v.name, c.side === 'a' ? '拉！' : '冲！');
   if (mine && c.side === 'f') duel.burst(); else if (seat && c.side === 'a') duel.pump();
@@ -563,6 +665,7 @@ function wantBite(v) {
   if (seatOf(v.key) >= 0) return false;
   if (duel.card?.owner?.key === v.key && duel.phase !== 'calm') { duel.bite(); return true; }
   const e = crowd.adopt(v); if (!e) return false;
+  const p = book.get(v.key); if (p && p.w < FIGHT) { crowd.card(v, { main: `还小，才 ${jin(p.w)} 斤`, sub: book.goal(p, fishOf(p)).text, k: p.w / FIGHT }); return true; } // 长到 3 斤才上得了场
   match.join(v.key, 'f'); if (!e.vol) state.notice = { text: `${v.name} 的鱼报名，下一个上场`, until: state.time + 2.6 };
   e.vol = true; duel.hurry(2); return true;
 }
@@ -635,6 +738,7 @@ function renderFx() {
   if (!$('gift-combo').hidden) crowd.avoid.push(state.comboRect ??= box($('gift-combo'))); // 礼物卡片、张力条占着的地方，气泡也绕开
   if (!tw.hidden) crowd.avoid.push(state.tensionRect ??= box(tw)); else state.tensionRect = null;
   const pip = $('base-pip-card'); if (!pip.hidden) crowd.avoid.push(state.pipRect ??= box(pip)); else state.pipRect = null; // 基地小窗、结果卡片下面也不放名字
+  if (hud.was['on-board']) crowd.avoid.push(state.boardRect ??= box(hud.box.board)); else state.boardRect = null;
   if (hud.was['on-end']) crowd.avoid.push(state.endRect ??= box(hud.box.end)); else state.endRect = null;
   if (hud.was['on-vs']) crowd.avoid.push(state.vsRect ??= box(hud.box.vs), ...hud.taken()); else state.vsRect = null; // 对阵条、喊口令的名字
   if (state.time - state.assistAt < 1.2) crowd.avoid.push({ x: 90, y: 330, w: 360, h: 50 }); // 「某某 帮忙稳住」那一行
@@ -697,7 +801,7 @@ function drawCatchTitle() {
   fxCtx.globalAlpha = a; fxCtx.textAlign = 'center'; fxCtx.textBaseline = 'alphabetic'; fxCtx.lineJoin = 'round';
   fxCtx.save(); fxCtx.translate(W * 0.5, y - 14); fxCtx.scale(230, 74); const sh = fxCtx.createRadialGradient(0, 0, 0, 0, 0, 1); sh.addColorStop(0, 'rgba(4,20,26,.50)'); sh.addColorStop(0.55, 'rgba(4,20,26,.30)'); sh.addColorStop(1, 'rgba(4,20,26,0)'); fxCtx.fillStyle = sh; fxCtx.fillRect(-1, -1, 2, 2); fxCtx.restore(); // 白浪前面垫一层暗影，字才看得清
   const put = (t, font, yy, fill, lw) => { fxCtx.font = font; fxCtx.lineWidth = lw; fxCtx.strokeStyle = 'rgba(6,20,24,0.50)'; fxCtx.strokeText(t, W * 0.5, yy); fxCtx.fillStyle = fill; fxCtx.fillText(t, W * 0.5, yy); };
-  put(`${who} 钓起`, `600 19px ${FONT}`, y - 44, '#f4fbf8', 4);
+  put(duel.card?.boss && i.duel ? '全场一起拉上来的' : `${who} 钓起`, `600 19px ${FONT}`, y - 44, '#f4fbf8', 4);
   put(`${i.speciesCn} ${i.weightJin} 斤`, `800 36px ${FONT}`, y, i.paid ? '#ffd98a' : '#ffffff', 6);
   if (i.owner && i.owner.name !== who) put(`这是 ${i.owner.name} 的鱼`, `600 16px ${FONT}`, y + 28, '#a9ead9', 4);
   fxCtx.restore();
@@ -842,10 +946,14 @@ document.querySelectorAll('[data-gift]').forEach((btn) => {
 // 平台来的观众：认人用编号，上屏用检查过的昵称
 const viewerOf = (e) => ({ key: e.uid || String(e.nickname || ''), name: screenName(e.nickname) });
 
+const FEED = /^(?:喂{1,6}(?=$|[^\u4e00-\u9fa5]|鱼|食|它|我|蚯蚓|一)|投喂|开饭|吃蚯蚓|来(?:一)?条蚯蚓)/, MINE = /^(?:看看?)?(?:我的鱼|我那条鱼|我鱼|查鱼|签到|打卡|(?:我)?(?:排)?第几名?|几斤了?|多重了?|我(?:的鱼)?(?:多重|几斤|多大)了?)/;
 function handleComment(v, content, { isSelf = false, hide = false } = {}) {
   const text = String(content || '').trim();
   if (!text) return;
-  const m = text.normalize('NFKC').match(/^([1-4])\s*(?:号|号位|号钩)?$/); // 全角的１２３４也认
+  const plain = text.normalize('NFKC'), m = plain.match(/^([1-4])\s*(?:号|号位|号钩)?$/); // 全角的１２３４也认
+  if (FEED.test(plain)) { feed(v); if (!hide) pushComment(v.name, text, isSelf); return; }
+  if (MINE.test(plain)) { meet(v, { quietly: true }); crowd.adopt(v); crowd.card(v, { ...fishCard(book.get(v.key)), come: true, title: book.get(v.key).streak > 1 ? `${v.name} · 连着来了 ${book.get(v.key).streak} 天` : v.name }); if (!hide) pushComment(v.name, text, isSelf); return; }
+  meet(v, { quietly: Boolean(m) });
   if (m) {
     const idx = Number(m[1]) - 1;
     if (isSelf) state.selectedHook = idx;
@@ -878,18 +986,20 @@ $('comment-form').addEventListener('submit', (e) => {
 });
 
 window.DouyinAdapter = {
-  ready: () => stage.assetsReady,
+  ready: () => stage.assetsReady && bookReady,
   onShout: (e) => { // 只收「拉」「冲」这类口令，其余的话照常排队
     if (!calling()) return false;
-    const v = viewerOf(e), t = String(e.content || '').trim(), c = match.parse(v.key, t); return Boolean(c) && !c.team && campWord(v, t);
+    const v = viewerOf(e), t = String(e.content || '').trim(), c = match.parse(v.key, t); if (!c || c.team) return false; meet(v); return campWord(v, t);
   },
   onComment: (e) => handleComment(viewerOf(e), e.content, { hide: e.hide }),
   onLike: triggerLike,
   onGift: (e) => { const v = viewerOf(e); triggerGift(v, e.giftType || 'flower', e.hookIdx ?? hookOf(v), e.count); saveProgress(); },
   onEnter: (e) => {
     if (state.time - state.enterAt < 1.4 || stage.cameraMode === 'climax' || duel.phase !== 'calm' || state.half) return; // 人多时只挑着欢迎，不刷屏
-    state.enterAt = state.time;
-    crowd.say(viewerOf(e), '来了', { tone: 'event', guest: true });
+    state.enterAt = state.time; const v = viewerOf(e);
+    if (book.get(v.key)) { const m = meet(v, { quietly: true }); if (m.kind === 'back' || !crowd.owners.has(v.key)) crowd.card(v, welcomeBack(m), 0.2); return; } // 老朋友：认得出，鱼还在
+    crowd.say(v, '来了', { tone: 'event', guest: true });
+    if (!state.notice && state.time - (state.greetAt ?? -99) > 14) { state.greetAt = state.time; state.notice = { text: `${v.name}，发「喂」养一条自己的鱼`, until: state.time + 4 }; } // 点名告诉第一次来的人：现在就能做什么
   },
   onFollow: (e) => crowd.say(viewerOf(e), '关注了直播间', { tone: 'event' }),
   onShare: (e) => crowd.say(viewerOf(e), '分享了直播间', { tone: 'event' }),
@@ -917,13 +1027,15 @@ window.FishingCrowd = crowd;
 window.FishingDuel = duel;
 window.FishingHud = hud;
 window.FishingSfx = sfx;
+window.FishingBook = book;
 
 // ==================== 9. 启动主循环 ====================
 applyProduct(0);
 updateTopBar();
 stage.hooks.forEach((h) => { h.user = EMPTY_SEAT; h.baitId = 'flower'; }); // 四根钩都挂红蚯蚓
 if (!PROD) {
-  pushComment('野钓老王', '发 1~4 坐钓位，发「鱼」当鱼，右上角可展开导播参数', true);
+  pushComment('野钓老王', '发「喂」养一条自己的鱼，发 1~4 坐钓位', true);
+  [23.4, 31.6, 5.2, 12.8, 2.1, 7.9, 1.2, 4.4].forEach((w, i) => { const { p } = book.meet({ key: MOCK_USERS[i], name: MOCK_USERS[i] }); p.w = w; p.total = 3 + i; }); book._sorted = null;
   takeSeat(1, { key: '贵州阿强', name: '贵州阿强' }); takeSeat(2, { key: '海钓小周', name: '海钓小周' });
 }
 if (PROD) {
@@ -933,6 +1045,7 @@ if (PROD) {
   toggleObsMode();
   if (QUERY.get('ws')) bridge.connect(QUERY.get('ws'));
 }
+loadBook();
 stage.init();
 
 let last = performance.now(), badFrames = 0, closed = false;
@@ -990,7 +1103,10 @@ function frame(ts) {
   tickSeats();
   tickHalf(dt);
   answerAsk();
-  playLater(dt);
+  playLater(dt); playFeeds(dt); playGains(dt);
+  tickBoss(); tickBoard(dt);
+  if (!PROD && !state.selfMet && state.time > 2.5 && stage.assetsReady && bookReady && quietNow()) { state.selfMet = true; const v = { key: 'self', name: '我' }; if (book.get('self')) crowd.card(v, welcomeBack(meet(v, { quietly: true })), 0.2); } // 演示页：上次养的鱼还认得你
+  if ((bookIn -= dt) <= 0) { bookIn = 30; saveBook(); }
   stage.update(dt);
   crowd.tick(dt);
   hud.tick(dt);
@@ -1024,7 +1140,7 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 window.addEventListener('pagehide', () => {
-  if (closed) return; closed = true;
+  if (closed) return; closed = true; saveBook(true);
   if (state.videoUrl) URL.revokeObjectURL(state.videoUrl);
   hideBasePip();
   bridge.dispose();

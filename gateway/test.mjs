@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -88,6 +89,10 @@ test('整条链路：上游 → 网关 → 画面', async (t) => {
   await t.test('游戏页面能打开，配置和目录外文件拿不到', async () => {
     const r = await req(9311, 'GET', '/game/live.html?live=1'); assert.equal(r.status, 200); assert.match(String(r.body), /three-canvas/);
     for (const u of ['/game/world/glsl.js?v=1', '/game/gateway/live-events.js', '/game/assets/world/lake.webp', '/']) assert.equal((await req(9311, 'GET', u)).status, 200, u);
+    // 画面用到的每一种文件都要能下载到（漏过一次 .mp3，OBS 里就完全没声音）
+    const kinds = new Map(), walk = (d) => { for (const x of readdirSync(path.join(DIR, '..', d), { withFileTypes: true })) { const f = `${d}/${x.name}`, e = path.extname(x.name).toLowerCase(); if (x.isDirectory()) { if (x.name !== 'making') walk(f); } else if (e && !x.name.startsWith('.') && !kinds.has(e)) kinds.set(e, f); } };
+    ['assets', 'models', 'world', 'vendor'].forEach(walk); assert.ok(kinds.has('.mp3') && kinds.has('.glb') && kinds.has('.webp'));
+    for (const f of kinds.values()) assert.equal((await req(9311, 'GET', '/game/' + f.split('/').map(encodeURIComponent).join('/'))).status, 200, f);
     for (const u of ['/game/gateway/config.json', '/game/gateway/config.example.json', '/game/Gateway/config.example.json', '/game/gateway./config.example.json', '/game/../gateway/config.example.json', '/game/%2e%2e/%2e%2e/x.js', '/game/..%2f..%2fx.html', '/game//etc/hosts', '/game/start.sh', '/game/assets', '/game/%', '/game/world/%00.js']) assert.ok([400, 404].includes((await req(9311, 'GET', u)).status), u);
     const v = await req(9311, 'GET', '/game/assets/base-beds.mp4', { headers: { range: 'bytes=10-19' } }); assert.equal(v.status, 206); assert.equal(v.body.length, 10); assert.match(v.headers['content-range'], /^bytes 10-19\//);
   });
@@ -144,6 +149,47 @@ test('对决规则：刷屏不顶用，礼物买不来胜利', () => {
 });
 test('对决规则：先到分数赢下一局，存盘能接着打，坏存档不影响开播', () => {
   const m = new Match({ win: 2 }); assert.equal(m.score('a').over, false); assert.equal(m.score('f').over, false);
-  const k = new Match({ win: 2 }); k.load(m.save()); assert.deepEqual([k.a, k.f, k.no], [1, 1, 1]); assert.equal(k.score('a').over, true); k.nextRound(); assert.deepEqual([k.a, k.f, k.no], [0, 0, 2]);
+  const k = new Match({ win: 2 }); k.load(m.save()); assert.deepEqual([k.a, k.f, k.no], [1, 1, 1]); assert.equal(k.heat, m.heat); assert.equal(k.score('a').over, true); k.nextRound(); assert.deepEqual([k.a, k.f, k.no], [0, 0, 2]);
   for (const bad of [null, {}, { a: 'x', f: -5, no: 'y' }, { a: 99, f: 1e9, no: 0 }]) { const b = new Match({ win: 5 }); b.load(bad); assert.ok(b.a >= 0 && b.a < 5 && b.f >= 0 && b.f < 5 && b.no >= 1); }
+});
+test('对决规则：巨物不分队，全场一起拉，人多人少都有得打，不动比分', () => {
+  const play = (m, k, gap) => { const P = Array.from({ length: k }, (_, i) => ({ key: `k${i}`, name: 'n', side: i % 2 ? 'a' : 'f', next: Math.random() * gap })); let t = 0; m.start(); while (!m.done && t < 60) { t += 0.05; m.tick(0.05); for (const p of P) if (t > p.next) { m.cheer(p, p.side, 1, t); p.next = t + gap * (0.5 + Math.random()); } } assert.ok(m.done && t < 40, `用了 ${t}`); };
+  const boss = (k, now, gap = 6, N = 240) => { let win = 0; for (let g = 0; g < N; g++) { const m = new Match(); for (let i = 0; i < 3; i++) { m.open(); play(m, k, gap); m.score(m.done); } m.open({ boss: 9 }); play(m, now, gap); win += m.done === 'a'; } return win / N; };
+  for (const k of [4, 30, 150]) { const none = boss(k, 0), same = boss(k, k), twice = boss(k, k * 2); assert.ok(none < 0.15, `平时 ${k} 人喊，这次都不喊 ${none}`); assert.ok(same > 0.45 && same < 0.88, `照平时喊 ${k} ${same}`); assert.ok(twice > 0.75, `喊的人多一倍 ${k} ${twice}`); }
+  const m = new Match(); m.open({ boss: 10 }); m.start(); m.done = 'a'; const r = m.score('a'); assert.deepEqual([r.boss, r.over, m.a, m.f], [true, false, 0, 0]);
+});
+
+const { FishBook, FIGHT, titleOf } = await import('../fish-book.js'), V = (k) => ({ key: k, name: `名${k}` }), H = 3600e3;
+const clock = (at = new Date(2026, 5, 10, 20).getTime()) => { const c = { t: at }; return [c, new FishBook({ now: () => c.t })]; };
+test('养鱼：三口就能上场，之后越大越慢，刷屏没用', () => {
+  const [c, b] = clock(); assert.equal(b.meet(V('a')).kind, 'new'); assert.equal(b.get('a').w, 0.5);
+  assert.equal(b.feed('a').gain, 0.7); const again = b.feed('a'); assert.equal(again.ok, false); assert.ok(again.wait > 0 && again.wait <= 12);
+  c.t += 12000; b.feed('a'); c.t += 12000; const third = b.feed('a'); assert.equal(third.unlocked, true); assert.ok(b.get('a').w >= FIGHT); assert.equal(titleOf('grass_carp', b.get('a').w), '草鱼');
+  let last = 9; for (let i = 0; i < 24 * 60; i++) { c.t += 46000; b.meet(V('a')); const r = b.feed('a'); if (r.ok && i < 20) { assert.ok(r.gain <= last); last = r.gain; } } const w = b.get('a').w; assert.ok(w > 60 && w < 400, `不停喂 18 小时 ${w} 斤`);
+});
+test('养鱼：回来还认得，自己长了一点，连着几天数得对', () => {
+  const [c, b] = clock(); b.meet(V('a')); b.get('a').w = 10; c.t += 10 * 60e3; b.meet(V('a')); c.t += 20 * H; const r = b.meet(V('a')); assert.equal(r.kind, 'back'); assert.equal(Math.round(r.hours), 20); assert.ok(r.grew > 0.3 && r.grew < 1.5); assert.equal(r.p.streak, 2);
+  c.t += 72 * H; const far = b.meet(V('a')); assert.equal(far.p.streak, 1); assert.ok(far.grew <= 1.1); // 断了就从头数，离开再久也只算一天的
+});
+test('养鱼：每天的数算得对，走了的人也算，模拟观众不算', () => {
+  const [c, b] = clock(); b.meet(V('a')); b.meet(V('b')); b.meet(V('sim-x')); b.feed('sim-x'); b.feed('a'); c.t += 6 * 60e3; b.meet(V('a')); c.t += 40 * 60e3; const d = b.save();
+  assert.deepEqual(d.days.at(-1), { d: '2026-06-10', talk: 2, fresh: 2, back: 0, feeds: 1, mins: 6, visits: 2 }); assert.deepEqual(d.all.map((r) => r[0]), ['a', 'b']); assert.equal(b.save().days.at(-1).visits, 2); // 不会重复记
+});
+test('养鱼：目标总在眼前，排名对得上', () => {
+  const [, b] = clock(); for (const [k, w] of [['a', 0.5], ['b', 4], ['c', 9], ['d', 27], ['e', 49.8], ['f', 260]]) { b.meet(V(k)); b.get(k).w = w; } b._touch(true);
+  assert.deepEqual(b.top(3).map((p) => p.key), ['f', 'e', 'd']); assert.equal(b.rank('c'), 4); assert.equal(b.rank('a'), 0);
+  for (const p of b.all.values()) { const g = b.goal(p, 'grass_carp'); assert.ok(g.text && g.k >= 0 && g.k <= 1, g.text); const n = /再长 ([\d.]+) 斤/.exec(g.text); if (n) assert.ok(+n[1] <= 5.1, g.text); }
+});
+test('养鱼：存得回来；坏存档跳过；人再多也有上限', () => {
+  const [c, b] = clock(); b.meet(V('a')); b.feed('a'); const k = new FishBook({ now: () => c.t }); assert.equal(k.load(JSON.parse(JSON.stringify(b.save()))), 1); assert.deepEqual(k.get('a'), b.get('a'));
+  for (const bad of [null, {}, { v: 2, all: [] }, { v: 1, all: 'x' }, { v: 1, all: [null, [], [5], ['', 1], ['q', null, 'x', 'y', 0, null, -3, 'z', 1e99]] }]) { const z = new FishBook({ now: () => c.t }); z.load(bad); for (const p of z.all.values()) assert.ok(p.w >= 0.5 && p.w <= 999 && p.seen <= c.t + 60e3); }
+  const big = new FishBook({ max: 500, now: () => c.t }); big.meet(V('老朋友')); big.get('老朋友').total = 60; for (let i = 0; i < 3000; i++) { c.t += 1000; big.meet(V(`k${i}`)); } assert.ok(big.size <= 500); assert.ok(big.get('老朋友'), '喂得多的多留几天');
+});
+test('养鱼簿存盘：读写、备份、坏文件、只认自己人', async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'book-')), file = path.join(dir, 'b.json'), gw = await boot(9314, [], { FISH_BOOK: file }); t.after(() => { gw.kill(); rmSync(dir, { recursive: true, force: true }); });
+  const json = { 'Content-Type': 'application/json' }, put = (body, headers = json) => req(9314, 'PUT', '/book', { headers, body }), get = async (u = '/book') => JSON.parse((await req(9314, 'GET', u)).body), one = (n) => JSON.stringify({ v: 1, at: n, days: [{ d: '2026-06-10', talk: n }], all: [['a', '甲', n]] });
+  assert.equal(await get(), null); assert.deepEqual(await get('/days'), []); assert.equal((await put(one(1))).status, 200); assert.equal((await get()).at, 1); assert.equal((await get('/days'))[0].talk, 1);
+  await put(one(2)); assert.equal((await put('{"v":1')).status, 400); assert.equal((await put('{"v":9,"all":[]}')).status, 400); assert.equal((await put(one(3), { 'Content-Type': 'text/plain' })).status, 415); assert.equal((await get()).at, 2);
+  assert.equal((await put(one(4), { ...json, origin: 'https://evil.example' })).status, 403); writeFileSync(file, '{坏了'); assert.equal((await get()).v, 1); // 主文件坏了用备份
+  await Promise.all(Array.from({ length: 12 }, (_, i) => put(one(10 + i)))); assert.ok((await get()).at >= 10);
 });

@@ -19,6 +19,7 @@ html, body {
   font-family: var(--font-sans);
   overflow: clip;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
 }
 
@@ -179,8 +180,7 @@ body.obs-active .director-drawer { display: none !important; }
 .phone-viewport {
   position: relative;
   aspect-ratio: 9 / 16;
-  block-size: calc(100dvh - 1.2rem);
-  max-inline-size: 100%;
+  inline-size: min(100%, calc((100dvh - 1.2rem) * 9 / 16)); /* 窄屏按宽度算，左右都不裁 */
   border-radius: 22px;
   overflow: clip;
   background: #04131e;
@@ -188,7 +188,13 @@ body.obs-active .director-drawer { display: none !important; }
   container: phone / inline-size;
 }
 .phone-viewport.obs-mode .dy-chrome { display: none !important; }
-.phone-viewport.obs-mode { border-radius: 0; box-shadow: none; block-size: 100dvh; }
+.phone-viewport.obs-mode { border-radius: 0; box-shadow: none; inline-size: min(100%, calc(100dvh * 9 / 16)); }
+
+/* 真手机上看：画面顶满，导播按钮收掉，不挡主播信息 */
+@media (pointer: coarse) and (max-width: 560px) {
+  .outer-controls { display: none; }
+  .phone-viewport { inline-size: min(100%, calc(100dvh * 9 / 16)); border-radius: 0; box-shadow: none; }
+}
 
 /* 三层渲染画布 */
 .scene-video, #three-canvas, #fx-canvas {
@@ -455,6 +461,34 @@ body.obs-active .director-drawer { display: none !important; }
 .hd-ad span { position: absolute; inset-block-end: calc(100% + var(--u) * 10); inset-inline-start: calc(var(--u) * 12); font-size: calc(var(--u) * 14); padding: calc(var(--u) * 3) calc(var(--u) * 10); border-radius: 99px; background: rgba(0, 12, 14, 0.66); }
 .hd-ad b { display: block; font-size: calc(var(--u) * 32); font-weight: 900; color: #ffdf9c; }
 .hd-ad small { font-size: calc(var(--u) * 19); color: #eefaf6; }
+/* 巨物来袭：全场一队，只留「拉」 */
+.hd-vs.boss .hd-keys { justify-content: center; }
+.hd-vs.boss .hd-keys .f { display: none; }
+.hd-vs.boss .hd-keys kbd { font-size: calc(var(--u) * 28); }
+.hd-vs.boss .hd-names .f b { color: #ff9a7d; }
+.hd-vs.boss .hd-bar { background: linear-gradient(90deg, #a13a2b, #ff8a6b); }
+.hd-end.boss strong { display: none; }
+.hd-end.boss > b { font-size: calc(var(--u) * 34); margin-block: calc(var(--u) * 10); }
+
+/* 谁的鱼最大：平静时放在左边，中场放大到正中 */
+.hd-board { inset-block-start: calc(var(--u) * (var(--top) + 214)); inset-inline-start: calc(var(--u) * 14); inline-size: calc(var(--u) * 236); padding: calc(var(--u) * 11) calc(var(--u) * 13) calc(var(--u) * 12); border-radius: calc(var(--u) * 16); background: linear-gradient(180deg, rgba(3, 17, 21, 0.66), rgba(3, 17, 21, 0.44)); border: 1px solid rgba(255, 255, 255, 0.10); opacity: 0; transform: translateX(calc(var(--u) * -18)); transition: opacity 0.45s, transform 0.45s; }
+.hd-board.on { opacity: 1; transform: none; }
+.hd-board > b { display: block; font-size: calc(var(--u) * 17); font-weight: 800; color: #ffdf9c; }
+.hd-board ol { list-style: none; margin: calc(var(--u) * 6) 0 calc(var(--u) * 6); padding: 0; }
+.hd-board li { display: grid; grid-template-columns: calc(var(--u) * 17) 1fr auto; align-items: baseline; gap: calc(var(--u) * 5); font-size: calc(var(--u) * 16); line-height: 1.55; }
+.hd-board li i { font-style: normal; font-weight: 800; color: rgba(232, 248, 244, 0.66); font-variant-numeric: tabular-nums; }
+.hd-board li:first-child i { color: var(--gold); }
+.hd-board li b { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: #f1fbf8; }
+.hd-board li em { display: none; color: rgba(214, 240, 233, 0.8); font-weight: 600; }
+.hd-board li strong { font-weight: 800; color: #ffd98a; font-variant-numeric: tabular-nums; }
+.hd-board small { display: block; font-size: calc(var(--u) * 13.5); color: #d9f0ea; }
+.hd-board.big { inset-block-start: calc(var(--u) * (var(--top) + 120)); inset-inline: calc(var(--u) * 52); inline-size: auto; padding: calc(var(--u) * 20) calc(var(--u) * 24); text-align: center; }
+.hd-board.big > b { font-size: calc(var(--u) * 27); }
+.hd-board.big ol { margin-block: calc(var(--u) * 12); text-align: start; }
+.hd-board.big li { grid-template-columns: calc(var(--u) * 28) 1fr auto calc(var(--u) * 84); gap: calc(var(--u) * 10); font-size: calc(var(--u) * 21); line-height: 1.75; }
+.hd-board.big li em { display: block; font-size: calc(var(--u) * 17); }
+.hd-board.big li strong { text-align: end; }
+.hd-board.big small { font-size: calc(var(--u) * 17); }
 @media (prefers-reduced-motion: reduce) { .hud .pop { animation: none !important; } }
 
 /* 巨物咬钩实时张力条 */

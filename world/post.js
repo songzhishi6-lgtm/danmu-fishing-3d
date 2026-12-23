@@ -1,6 +1,6 @@
 // 高动态范围渲染 + 光束 + 泛光 + 电影曲线合成
 import * as THREE from 'three';
-import { WATER_GLSL, NOISE_GLSL, QUAD_VERT } from './glsl.js?v=31';
+import { WATER_GLSL, NOISE_GLSL, QUAD_VERT } from './glsl.js?v=32';
 
 export class Post {
   constructor(renderer, uni) {

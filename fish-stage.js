@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { loadFish, createFish, fishStats } from './vendor/fish-kit/fish-kit.js';
-import { WaterWorld, SPOT_X } from './world/water-world.js?v=31';
-import { Tackle } from './world/tackle.js?v=31';
-import { GiftFx } from './world/gift-fx.js?v=31';
-import { WATER_Y as WATER_TOP_Y } from './world/glsl.js?v=31'; // 真实水面高度
+import { WaterWorld, SPOT_X } from './world/water-world.js?v=32';
+import { Tackle } from './world/tackle.js?v=32';
+import { GiftFx } from './world/gift-fx.js?v=32';
+import { WATER_Y as WATER_TOP_Y } from './world/glsl.js?v=32'; // 真实水面高度
 
 // ==================== 1. 全 27 款着色器 3D 鱼种（7 款国产贵州淡水主力 + 20 款 fish-kit 海洋图库） ====================
 export const FISH_SPECIES = [
@@ -458,10 +458,10 @@ export class FishStage {
   }
 
   // home：守在哪处地形；null = 跟着镜头走
-  _spawnFish(spec, spawnEdge = false, customPos = null, home = null) {
+  _spawnFish(spec, spawnEdge = false, customPos = null, home = null, cm = null) {
     const cmBase = spec.minCm + Math.random() * (spec.maxCm - spec.minCm);
     const weightScale = 0.78 + Math.sqrt(this.params.weightMult) * 0.22;
-    const lengthCm = Math.min(130, cmBase * weightScale);
+    const lengthCm = cm ?? Math.min(130, cmBase * weightScale);
     let actor;
     try {
       actor = createFish(spec.id, lengthCm);
@@ -795,18 +795,28 @@ export class FishStage {
   }
 
   // 观众报鱼名：把他的鱼换成那个鱼种，一团气泡过后就是新鱼，位置、朝向、主人都不变
-  swapSpecies(f, id) {
+  // cm、jin：养大的鱼按自己的个头来（同一种鱼也重新换一条合身的）
+  swapSpecies(f, id, cm = null, jin = null, puff = 1) {
     const spec = this._getRealmSpecies().find((s) => s.id === id), i = this.fishList.indexOf(f);
-    if (!spec || i < 0 || f.spec === spec || !this.loadedSet.has(id) || BUSY.has(f.aiState) || f.trick?.kind === 'strike') return f;
-    const n = this._spawnFish(spec, false, f.pos);
+    if (!spec || i < 0 || (f.spec === spec && !cm) || !this.loadedSet.has(id) || BUSY.has(f.aiState) || f.trick?.kind === 'strike') return f;
+    const n = this._spawnFish(spec, false, f.pos, null, cm);
     if (!n) return f;
+    if (jin) n.weightJin = jin;
     this.fishList.pop();
     this.fishList[i] = n;
-    n.yaw = f.yaw; n.owner = f.owner; n.hold = f.hold; n.follow = f.follow; n.home = f.home; n.slot = f.slot; n.goto = f.goto; n.sent = f.sent; f.act = null; n.bold = f.bold; n.play = f.play; n.greed = f.greed;
-    this.world.bubbles(n.pos, 30, 0.05 + Math.max(f.lengthCm, n.lengthCm) * 0.0028, 0.022, 0.05);
+    n.yaw = f.yaw; n.owner = f.owner; n.hold = f.hold; n.follow = f.follow; n.home = f.home; n.slot = f.slot; n.goto = f.goto; n.sent = f.sent; if (f.act?.k === 'show') { n.act = f.act; n.pitch = f.pitch; n.bank = f.bank; } f.act = null; n.bold = f.bold; n.play = f.play; n.greed = f.greed;
+    if (puff) this.world.bubbles(n.pos, Math.round(30 * puff), 0.05 + Math.max(f.lengthCm, n.lengthCm) * 0.0028, 0.022, 0.05);
     f.actor.dispose();
     return n;
   }
+
+  // 巨物：一条比平时都大的鱼，出现在看不见的深处
+  spawnBoss() {
+    const spec = this._getRealmSpecies().find((s) => s.tier === 'boss' && this.loadedSet.has(s.id)); if (!spec) return null;
+    const f = this._spawnFish(spec, false, new THREE.Vector3(-0.05, 0.05, -3.4), null, 128); if (!f) return null;
+    f.weightJin = Math.round(rnd(68, 128)); f.boss = true; f.follow = false; f.bold = 1; return f;
+  }
+  retire(f) { const i = this.fishList.indexOf(f); if (i < 0) return; this.fishList.splice(i, 1); f.actor.dispose(); }
 
   // 鱼背上方一点在画面里的位置，给名字和气泡当锚点
   fishAnchor(f, out) {
@@ -1213,6 +1223,7 @@ export class FishStage {
 
     for (let i = this.lures.length - 1; i >= 0; i--) if (this.lures[i].dead || (this.lures[i].t -= dt) <= 0) this.lures.splice(i, 1);
 
+    const showing = this.fishList.some((f) => f.act?.k === 'show');
     // 轻度 Boids 防穿模（仅对自由游动鱼）
     for (let i = 0; i < this.fishList.length; i++) {
       const a = this.fishList[i];
@@ -1311,7 +1322,7 @@ export class FishStage {
         }
         f.scare = undefined;
         if (f.act && this.social) { // 正在和别的鱼互动；贪吃的看见有东西掉下来就顾不上了
-          if (!['startle', 'chase', 'flee'].includes(f.act.k) && f.greed > 0.25 && this.lures.some((l) => f.pos.distanceTo(l.pos) < l.r * 0.8)) this.social._end(f); else if (this.social.steer(f, dt)) continue;
+          if (!['startle', 'chase', 'flee', 'show'].includes(f.act.k) && f.greed > 0.25 && this.lures.some((l) => f.pos.distanceTo(l.pos) < l.r * 0.8)) this.social._end(f); else if (this.social.steer(f, dt)) continue;
         }
         if (tr) {
           tr.t -= dt;
@@ -1414,6 +1425,7 @@ export class FishStage {
           // 柔和边界回转（始终留在自己那片水里往返巡游）；主人正在说话的鱼不出画，并且往前靠一点
           let goalYaw = f.yaw;
           const edge = f.hold > 0 ? 0.34 : f.follow ? 0.86 : 1.05;
+          if (showing && !f.owner && !(f.hold > 0) && Math.abs(f.pos.x) < 0.75 && f.pos.z > -1.1) f.pos.z -= dt * 0.55; // 有鱼正在镜头前吃东西：别的鱼往后让
           if (f.hold > 0) f.pos.z += (0.46 - a.length * 0.62 - f.pos.z) * Math.min(1, dt * 0.9);
           if (moving) { // 镜头在走：跟着它一起游，谁落后了谁快一点
             const dir = Math.sign(v); goalYaw = dir * (Math.PI / 2 - 0.10 * Math.sin(this.time * 0.7 + f.bobPhase)); f.desiredSpeed = Math.max(0.12, Math.abs(v) * 1.02 + THREE.MathUtils.clamp(((f.hold > 0 ? f.slot * 0.4 : f.slot) - f.pos.x) * dir * 1.1, -0.6, 0.9)); a.setMotion(f.desiredSpeed > 0.75 + a.length * 0.3 ? 'power' : 'swim');

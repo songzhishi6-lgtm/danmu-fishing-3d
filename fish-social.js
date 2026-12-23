@@ -24,12 +24,15 @@ const SAY = {
   big: ['有大家伙过来了…', '都别出声'], saved: ['它跑掉了！', '好险'], gone: ['它被钓走了…', '那根线要小心']
 };
 
+const LANES = [[0.01, -0.012], [-0.035, -0.135], [0.03, 0.105]]; // 给主人看的时候停在哪：按离镜头的远近算
+
 export class Social {
   constructor(stage, { say = null, note = null, sfx = null } = {}) {
     Object.assign(this, { stage, say, note, sfx }); stage.social = this;
     this.t = 2.5; this.talkAt = -9; this.last = ''; this._v = new THREE.Vector3(); this._p = new THREE.Vector3(); this.hushed = false;
   }
 
+  get shown() { return this.stage.fishList.filter((f) => f.act?.k === 'show' && f.act.at); } // 正停在镜头前给主人看的
   get busy() { const D = this.stage.duel; return Boolean(D?.hush || D?.close || this.stage.showcase || this.stage.world.above); }
   _free(f) { return f.aiState === 'patrol' && !f.act && !f.trick && !f.far && !f.goto && !(f.hold > 0) && Math.abs(f.pos.x) < 1.25; }
   _near(f, ok = () => true, r = 9) { let b = null, bd = r; for (const g of this.stage.fishList) { if (g === f || !this._free(g) || !ok(g)) continue; const d = f.pos.distanceTo(g.pos); if (d < bd) { bd = d; b = g; } } return b; }
@@ -42,6 +45,8 @@ export class Social {
   pair(f, g, T = rnd(4, 7)) { f.act = { k: 'pair', m: g, t: 0, T, lead: false }; g.act = { k: 'pair', m: f, t: 0, T, lead: true, dir: Math.sin(g.yaw) >= 0 ? 1 : -1 }; }
   chase(f, g, again = 0) { f.act = { k: 'chase', m: g, t: 0, T: rnd(2.6, 4.2), again }; g.act = { k: 'flee', m: f, t: 0, T: 5, dir: g.pos.x > f.pos.x ? 1 : -1, w: rnd(2, 4), y: rnd(-0.35, 0.3) }; this.stage.world.bubbles(g.pos, 5, 0.06, 0.012); this.sfx?.swish?.(0.5, g.pos.x); }
   peek(f) { f.act = { k: 'peek', t: 0, T: 9, x: rnd(-0.20, 0.20), y: rnd(-0.16, 0.0), look: true, side: f.pos.x > 0 ? 1 : -1 }; }
+  // 主人喂它、查它、刚回来：游到镜头前侧身停住给主人看。food(鱼) 放下一条蚯蚓并返回它，吃完再走。同时最多三条，各占一行
+  show(f, food = null) { const used = new Set(this.stage.fishList.map((v) => (v.act?.k === 'show' ? v.act.lane : -1))), lane = [0, 1, 2].find((i) => !used.has(i)) ?? 0; f.act = { k: 'show', t: 0, T: 12, lane, side: f.pos.x > 0 ? -1 : 1, look: true, food, stay: 4.6 }; }
   dig(f) { f.act = { k: 'dig', t: 0, T: rnd(5, 8), x: clamp(f.pos.x + rnd(-0.3, 0.3), -0.7, 0.7), z: rnd(-0.55, 0.10), n: 0 }; }
   hide(f) { const s = f.pos.x > 0 ? 1 : 0, q = NOOKS[(Math.random() < 0.6 ? 0 : 2) + s]; f.act = { k: 'hide', t: 0, T: rnd(5, 8), q: [q[0] + rnd(-0.06, 0.06), q[1], q[2]], look: true }; }
   school(L) { const h = L[0]; h.act = { k: 'lead', t: 0, T: rnd(8, 13), dir: Math.sin(h.yaw) >= 0 ? 1 : -1, L }; L.slice(1).forEach((f, i) => { f.act = { k: 'school', m: h, t: 0, T: h.act.T, s: [-(0.16 + 0.13 * (i >> 1)) - rnd(0, 0.05), (i % 2 ? 0.085 : -0.075) + rnd(-0.03, 0.03), rnd(-0.10, 0.10)] }; }); }
@@ -98,7 +103,7 @@ export class Social {
   // 这一帧这条鱼归我管就返回 true
   steer(f, dt) {
     const a = f.act; if (!a) return false; const S = this.stage, m = a.m, L = f.actor.length, t = (a.t += dt), lost = m && (!S.fishList.includes(m) || m.act?.m !== f && !(a.k === 'school' && m.act?.k === 'lead')); // 对方有别的事了
-    if (lost || t > a.T + 6 || f.far || (Math.abs(S.tripV) > 0.25 && f.follow && a.k !== 'chase' && a.k !== 'flee')) { this._end(f); return false; }
+    if (lost || t > a.T + 6 || f.far || (Math.abs(S.tripV) > 0.25 && f.follow && a.k !== 'show' && a.k !== 'chase' && a.k !== 'flee')) { this._end(f); return false; }
     f.aiState = 'patrol'; const hx = Math.sin(f.yaw), hz = Math.cos(f.yaw);
     switch (a.k) {
       case 'greet': { // 迎面游近 → 停下来鼻尖对鼻尖，嘴一张一合 → 并排游走
@@ -148,6 +153,17 @@ export class Social {
         const z = this.stage.camera.position.z - clamp(L * 2.1, 0.62, 1.30), sx = a.x * 0.5; // 离镜头多近：让鱼占到半个画面宽
         if (!a.at) { const d = this._go(f, dt, sx, a.y, z, clamp(0.3 + (z - f.pos.z) * 0.5, 0.25, 0.8), 2.6); if (d < 0.20) { a.at = t; this._talk(f, 'peek', 0.8); this.sfx?.bubble?.(0.7, f.pos.x); } }
         else { const q = t - a.at; if (q < 2.7) { this._move(f, dt, 0.04, clamp(wrap(-a.side * (1.05 - 0.35 * step(q, 0.2, 1.2)) - f.yaw) * 3, -2.5, 2.5), 0.05 * Math.sin(q * 2), 'hover'); f.actor.mesh.lookAtViewer(step(q, 0, 0.5)); this._mouth(f, 0.45 * Math.max(0, Math.sin(q * 5.2)) * step(q, 0.5, 0.8)); if (q > 1.2 && !a.bub) { a.bub = true; S.world.bubbles(this._p.set(f.pos.x + hx * L * 0.5, f.pos.y + 0.01, f.pos.z + hz * L * 0.5), 6, 0.015, 0.012); } } else { if (!a.out) { a.out = true; S.world.bubbles(f.pos, 7, 0.08, 0.013); this.sfx?.swish?.(0.8, f.pos.x); f.actor.mesh.lookAtViewer(0); } this._go(f, dt, -a.side * 0.9, 0, -0.35, 1.3, 5, 'power'); if (f.pos.z < 0.5 || q > 5) this._end(f); } }
+        break;
+      }
+      case 'show': {
+        const cam = S.camera.position, d = clamp(0.62 + L * 2.9, 1.05, 3.0), [ox, oy] = LANES[a.lane], x = ox * d, y = cam.y + oy * d, z = cam.z - d; f.pos.x += S.tripV * dt; // 镜头在走也跟着
+        if (!a.at) { if (this._go(f, dt, x, y, z, clamp(0.4 + Math.hypot(z - f.pos.z, x - f.pos.x) * 0.75, 0.4, 1.5), 3.6, 'swim') < 0.24 || t > 3.2) a.at = t; }
+        else {
+          const q = t - a.at; if (a.food && !a.fed && q > 0.35) { a.fed = true; a.worm = a.food(f, a.side); }
+          const w = a.worm, on = w?.on && w.own === f, near = on && Math.abs(w.pos.y - f.pos.y) < 0.03 + L * 0.10, k = near ? 7 : 2.6; this._move(f, dt, 0.04, clamp(wrap(a.side * (Math.PI / 2 - 0.16) - f.yaw) * 4, -3.4, 3.4), on && !near ? -0.10 : 0.03 * Math.sin(q * 2), 'hover'); if (!on) f.actor.mesh.lookAtViewer(step(q, 0.2, 0.8) * 0.8);
+          f.pos.x = damp(f.pos.x, near ? w.pos.x - a.side * L * 0.47 : x, k, dt); f.pos.y = damp(f.pos.y, near ? w.pos.y : y + 0.006 * Math.sin(q * 1.7), k, dt); f.pos.z = damp(f.pos.z, near ? w.pos.z : z, k, dt); this._mouth(f, near ? 0.9 : a.ate ? 0.4 * Math.max(0, Math.sin((t - a.ate) * 8)) * step(1.3 - (t - a.ate), 0, 0.3) : 0);
+          if (a.fed && !on && !a.ate) { a.ate = t; a.T = t + a.stay + 1; } if (t > (a.ate ?? a.at) + a.stay) { this._mouth(f, 0); S.world.bubbles(f.pos, 6, 0.07, 0.012); f.preferZ = 0.2; this._end(f); f.pos.z = Math.min(f.pos.z, 2.7); this._put(f); return true; }
+        }
         break;
       }
       case 'dig': { // 头朝下拱湖底，一拱一股泥
