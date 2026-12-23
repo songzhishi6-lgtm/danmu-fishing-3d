@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { loadFish, createFish, fishStats } from './vendor/fish-kit/fish-kit.js';
-import { WaterWorld } from './world/water-world.js?v=29';
-import { Tackle } from './world/tackle.js?v=29';
-import { GiftFx } from './world/gift-fx.js?v=29';
-import { WATER_Y as WATER_TOP_Y } from './world/glsl.js?v=29'; // 真实水面高度
+import { WaterWorld, SPOT_X } from './world/water-world.js?v=30';
+import { Tackle } from './world/tackle.js?v=30';
+import { GiftFx } from './world/gift-fx.js?v=30';
+import { WATER_Y as WATER_TOP_Y } from './world/glsl.js?v=30'; // 真实水面高度
 
 // ==================== 1. 全 27 款着色器 3D 鱼种（7 款国产贵州淡水主力 + 20 款 fish-kit 海洋图库） ====================
 export const FISH_SPECIES = [
@@ -65,11 +65,12 @@ export const BAIT_CONFIG = {
 
 export const HOOK_COLORS = ['#3b82f6', '#ff4d88', '#ff9f1c', '#10b981'];
 
+// 四处地形。fish：平时守在这里的鱼种
 export const SPOT_DEFS = [
-  { id: 0, name: '1号 · 芦苇浅滩', depth: '2.1m', tag: '土鲫/白条/鳑鲏', x: 0.24, y: 0.39 },
-  { id: 1, name: '2号 · 洄水暖湾', depth: '3.6m', tag: '大草鱼/红白锦鲤', x: 0.72, y: 0.36 },
-  { id: 2, name: '3号 · 巨物老坛', depth: '5.8m', tag: '水库巨青/锦鲤王', x: 0.38, y: 0.54 },
-  { id: 3, name: '4号 · 沉木深潭', depth: '4.6m', tag: '黄辣丁/青草巨物', x: 0.74, y: 0.56 }
+  { id: 0, name: '1号 · 芦苇浅滩', land: '芦苇浅滩', sea: '珊瑚花园', depth: '2.1m', tag: '土鲫/白条/鳑鲏', x: 0.24, y: 0.39, fish: ['crucian', 'sharpbelly', 'bitterling', 'crucian', 'grass_carp', 'katakuchi', 'aji', 'isaki_young', 'madai', 'mebaru'] },
+  { id: 1, name: '2号 · 水下老村', land: '水下老村', sea: '海蚀拱门', depth: '3.6m', tag: '大草鱼/红白锦鲤', x: 0.72, y: 0.36, fish: ['grass_carp', 'kohaku_koi', 'bitterling', 'crucian', 'shibudai', 'isaki', 'kasago', 'seabass'] },
+  { id: 2, name: '3号 · 石洞深潭', land: '石洞深潭', sea: '沉船残骸', depth: '5.8m', tag: '水库巨青/锦鲤王', x: 0.38, y: 0.54, fish: ['black_carp', 'yellow_catfish', 'kohaku_koi', 'sharpbelly', 'kurodai', 'onagagure', 'kuchibuto', 'buri'] },
+  { id: 3, name: '4号 · 沉木湾', land: '沉木湾', sea: '海扇礁石', depth: '4.6m', tag: '黄辣丁/青草巨物', x: 0.74, y: 0.56, fish: ['yellow_catfish', 'black_carp', 'grass_carp', 'bitterling', 'tachiuo', 'kamasu', 'mebaru', 'saba'] }
 ];
 
 const DEFAULT_PARAMS = {
@@ -87,6 +88,10 @@ const HOOK_SLOTS = [
   { user: '阿明', baitId: 'dough',    pos: new THREE.Vector3( 0.50, -0.10, 0.16) }
 ];
 
+const HOOK_OFF = [-0.17, 0.17, -0.17, 0.17]; // 四个钓位分在四处地形时，钩子离画面正中多远
+const FOLLOW_MAX = 12;      // 最多这么多条鱼跟着镜头走，其余的留在自己那片水里
+const FISH_MAX = 56; // 全图最多补到多少条：观众再多也不往上加，没鱼的观众接手最久没说话的那条
+const FAR = 2.3;            // 离画面中心这么远就看不见了：不画，也不算动作
 const LINE_SEGMENTS = 14;
 const LINE_TOP_Y = 4.2;     // 鱼线顶端（水面之上、画面之外）
 const AIR_SECONDS = 2.3;    // 出水到起获的演出时长
@@ -127,7 +132,9 @@ const wrapAngle = (a) => a - Math.round(a / (Math.PI * 2)) * Math.PI * 2; // 归
 
 // ==================== 3. FishStage 核心类 ====================
 export class FishStage {
-  constructor(canvas, callbacks = {}) {
+  // roam：四个钓位分在大地图的四处地形，镜头在它们之间游过去（live.html）；否则四个钩子聚在一起，换钓位时整片水域跟着换（index.html）
+  constructor(canvas, callbacks = {}, { roam = false } = {}) {
+    this.roam = roam; this.ox = SPOT_X[1]; this.trip = null; this.tripV = 0; // ox：镜头停在大地图的哪里
     this.canvas = canvas;
     this.W = 540;
     this.H = 960;
@@ -234,6 +241,33 @@ export class FishStage {
     if (this._slow >= 8 && (this.qualityK ?? 1) > 0.5) { this._slow = 0; this.qualityK = (this.qualityK ?? 1) * 0.8; this.world.quality -= 1; }
     this._fitResolution();
   }
+  // ==================== 大地图：镜头在四处地形之间游过去 ====================
+  // 画面坐标始终以镜头为中心，动的是地图：一切算在「镜头附近」的东西都不用改
+  spotX(i) { return SPOT_X[i] - this.ox; }
+  spotName(i = this.currentSpot) { const d = SPOT_DEFS[i]; return this.realm === 'marine' ? d.sea : d.land; }
+  _seatHooks() { this.hooks.forEach((h, i) => { h.basePos.x = this.roam ? this.spotX(i) + HOOK_OFF[i] : HOOK_SLOTS[i].pos.x; h.far = Math.abs(h.basePos.x) > 2.2; }); }
+  // 去 i 号钓位；fast：付费特效等着播，快一点。返回还有多远
+  travelTo(i, fast = false) {
+    const to = SPOT_X[i], d = Math.abs(to - this.ox); this.currentSpot = i; if (d < 0.012) { this.trip = null; return 0; }
+    if (this.trip) { this.trip.to = to; this.trip.i = i; this.trip.fast ||= fast; } else this.trip = { to, i, fast };
+    return d;
+  }
+  _travel(dt) {
+    const t = this.trip; if (!t) { this.tripV *= Math.exp(-dt * 5); return; }
+    const far = t.to - this.ox, top = t.fast ? 2.5 : 0.95, want = THREE.MathUtils.clamp(far * 1.5, -top, top), slower = Math.abs(want) < Math.abs(this.tripV) || want * this.tripV < 0, a = (slower ? 5 : t.fast ? 3 : 0.7) * dt;
+    this.tripV += THREE.MathUtils.clamp(want - this.tripV, -a, a); let dx = this.tripV * dt; if (Math.abs(far) < 0.01 || (dx * far > 0 && Math.abs(dx) >= Math.abs(far))) { dx = far; this.trip = null; }
+    this.ox += dx; this._shift(dx);
+  }
+  // 镜头往前走了 dx：水里的一切留在原地，也就是在画面里往后退 dx
+  _shift(dx) {
+    this._seatHooks(); for (const f of this.fishList) { f.pos.x -= dx; f.actor.object.position.x = f.pos.x; }
+    const own = new Set(this.gifts.worms.map((w) => w.pos)); for (const l of this.lures) if (!own.has(l.pos)) l.pos.x -= dx; // 蚯蚓自己的位置下面会挪
+    if (this.crayfish) this.crayfish.root.position.x -= dx; for (const h of this.hooks) if (h.whip) h.whip.p.x -= dx;
+    this.gifts.shift(dx); this.tackle.shift(dx); this.world.shift(dx);
+  }
+  // 送给看不见的钓位的饵：就在眼前落下去，送礼的人一定看得到
+  near(h) { const b = h.basePos; return Math.abs(b.x) < 0.9 ? b : (this._near ??= new THREE.Vector3()).set(Math.sign(b.x) * 0.36, b.y, b.z); }
+
   _emitFightBubble(originPos, count = 2) {
     this.world.bubbles(originPos, count, 0.11, 0.019, 0.12);
   }
@@ -284,8 +318,8 @@ export class FishStage {
         strike: null // 已经有鱼认准这根钩冲过来：{ fish, paidUser, t }
       };
       this.hooks.push(hook);
-      this._updateLineGeometry(hook, hook.group.position, 0);
     });
+    this._seatHooks(); for (const h of this.hooks) { h.group.position.copy(h.basePos); this._updateLineGeometry(h, h.group.position, 0); }
   }
 
   async ensureSpeciesLoaded(ids) {
@@ -410,7 +444,8 @@ export class FishStage {
     return activePool[0];
   }
 
-  _spawnFish(spec, spawnEdge = false, customPos = null) {
+  // home：守在哪处地形；null = 跟着镜头走
+  _spawnFish(spec, spawnEdge = false, customPos = null, home = null) {
     const cmBase = spec.minCm + Math.random() * (spec.maxCm - spec.minCm);
     const weightScale = 0.78 + Math.sqrt(this.params.weightMult) * 0.22;
     const lengthCm = Math.min(130, cmBase * weightScale);
@@ -425,12 +460,12 @@ export class FishStage {
     actor.setDetail(spec.tier === 'hero' || spec.tier === 'giant' || spec.tier === 'boss' ? 'high' : 'auto');
     actor.setMotion('swim');
 
-    const dir = Math.random() < 0.5 ? 1 : -1;
+    const dir = Math.random() < 0.5 ? 1 : -1, hx = home === null ? 0 : this.spotX(home);
     const yaw = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
     const pos = customPos
       ? customPos.clone()
       : new THREE.Vector3(
-          spawnEdge ? -dir * (1.28 + Math.random() * 0.25) : (Math.random() - 0.5) * 1.35,
+          spawnEdge && Math.abs(hx) < 2.6 ? -dir * (1.36 + Math.random() * 0.25) : hx + (Math.random() - 0.5) * 1.7,
           (Math.random() - 0.5) * 1.15 - 0.04,
           -0.55 + Math.random() * 1.0
         );
@@ -458,6 +493,8 @@ export class FishStage {
       bobPhase: Math.random() * Math.PI * 2,
       preferY: pos.y,
       preferZ: pos.z,
+      home: home ?? this.currentSpot, follow: home === null, slot: rnd(-0.62, 0.62), // 跟着镜头走的时候，待在画面的哪个位置
+      bold: rnd(0, 1), play: rnd(0, 1), greed: rnd(0, 1), act: null, // 性格：胆子、贪玩、贪吃；act：正在和谁互动（fish-social.js）
       mouthWorld: new THREE.Vector3(),
       fleeDir: dir,
       owner: null, // 这条鱼代表哪位观众
@@ -468,48 +505,57 @@ export class FishStage {
     return f;
   }
 
-  syncFishDensity() {
-    const target = Math.round(this.params.fishDensity);
-    // 先补足当前水域代表性主角鱼，确保首帧即惊艳
-    if (this.fishList.length === 0) {
+  // 鱼的总数：一部分跟着镜头走，其余的分守四处地形。镜头到哪里，画面里都有 fishDensity 条左右
+  _quota() { const d = Math.round(this.params.fishDensity); if (!this.roam) return { follow: d, stay: 0 }; const follow = Math.min(FOLLOW_MAX, Math.round(d * 0.5)); return { follow, stay: Math.max(1, d - follow) }; }
+  syncFishDensity(gentle = false) { // gentle：平时悄悄补齐，看得见的鱼不会凭空消失
+    const q = this._quota(), first = this.fishList.length === 0;
+    if (first) { // 先补足当前水域代表性主角鱼，确保首帧即惊艳
       const showcase = this.realm === 'freshwater'
         ? ['black_carp', 'kohaku_koi', 'grass_carp', 'crucian', 'sharpbelly', 'yellow_catfish', 'bitterling', 'grass_carp', 'crucian', 'kohaku_koi']
         : this.realm === 'marine'
           ? ['madai', 'seabass', 'buri', 'kihada', 'aji', 'kasago', 'kurodai', 'saba', 'isaki', 'katakuchi']
           : ['black_carp', 'kohaku_koi', 'madai', 'grass_carp', 'seabass', 'yellow_catfish', 'kasago', 'crucian', 'bitterling', 'kihada'];
       for (const id of showcase) {
-        if (this.fishList.length >= target) break;
+        if (this.fishList.length >= q.follow) break;
         const spec = FISH_SPECIES.find((s) => s.id === id);
         if (spec) this._spawnFish(spec, false);
       }
-      if (this.realm === 'freshwater' || this.realm === 'all') {
-        const carp = this.fishList.find((f) => f.spec.id === 'black_carp');
-        if (carp) { carp.pos.set(-0.08, 0.22, 0.12); carp.preferY = 0.22; carp.preferZ = 0.12; carp.yaw = Math.PI / 2; }
-        const koi = this.fishList.find((f) => f.spec.id === 'kohaku_koi');
-        if (koi) { koi.pos.set(0.14, -0.02, 0.44); koi.preferY = -0.02; koi.preferZ = 0.44; koi.yaw = -Math.PI / 2; }
-        const grass = this.fishList.find((f) => f.spec.id === 'grass_carp');
-        if (grass) { grass.pos.set(-0.26, -0.26, 0.24); grass.preferY = -0.26; grass.preferZ = 0.24; grass.yaw = Math.PI / 2; }
-      } else {
-        const hero = this.fishList.find((f) => f.spec.id === 'madai');
-        if (hero) { hero.pos.set(-0.08, 0.04, 0.52); hero.preferZ = 0.52; hero.yaw = Math.PI / 2; }
-        const tuna = this.fishList.find((f) => f.spec.id === 'kihada');
-        if (tuna) { tuna.pos.set(0.18, 0.34, -0.18); tuna.preferZ = -0.18; tuna.yaw = -Math.PI / 2; }
-        const bass = this.fishList.find((f) => f.spec.id === 'seabass');
-        if (bass) { bass.pos.set(-0.28, -0.26, 0.25); bass.preferZ = 0.25; bass.yaw = Math.PI / 2; }
-      }
+      const lead = this.realm === 'marine' ? [['madai', -0.08, 0.04, 0.52], ['kihada', 0.18, 0.34, -0.18], ['seabass', -0.28, -0.26, 0.25]] : [['black_carp', -0.08, 0.22, 0.12], ['kohaku_koi', 0.14, -0.02, 0.44], ['grass_carp', -0.26, -0.26, 0.24]];
+      lead.forEach(([id, x, y, z], i) => { const f = this.fishList.find((v) => v.spec.id === id); if (f) { f.pos.set(x, y, z); f.preferY = y; f.preferZ = z; f.yaw = i % 2 ? -Math.PI / 2 : Math.PI / 2; } });
     }
-    while (this.fishList.length < target) {
-      if (!this._spawnFish(this._pickSpecies(false), true)) break; // 鱼种没就绪就先少一条，绝不能在这里空转，否则整个画面定住
-    }
-    // 超出时优先移除远离且空闲的小鱼
-    let guard = 0;
-    while (this.fishList.length > target && guard++ < 40) {
-      const idx = this.fishList.findIndex((f) => f.aiState === 'patrol' && f.spec.tier !== 'boss' && f.trick?.kind !== 'strike' && !f.owner);
-      if (idx === -1) break;
-      const [removed] = this.fishList.splice(idx, 1);
-      removed.actor.dispose();
-    }
+    const spots = this.roam ? SPOT_DEFS.map((d) => d.id) : [], max = Math.max(FISH_MAX, q.follow + q.stay * spots.length);
+    const fill = (have, want, home) => { for (let n = have; n < want && this.fishList.length < max; n++) if (!this._spawnFish(this._pickFor(home), !first, null, home)) return; }; // 鱼种没就绪就先少一条，绝不能在这里空转，否则整个画面定住
+    fill(this.fishList.filter((f) => f.follow).length, q.follow, null);
+    for (const i of spots) fill(this.fishList.filter((f) => !f.follow && f.home === i).length, q.stay, i);
+    // 超出时优先移除看不见的、空闲的小鱼
+    const spare = (ok) => { let bi = -1, bs = -99; this.fishList.forEach((f, i) => { if (!ok(f) || (gentle && Math.abs(f.pos.x) < 1.7) || f.aiState !== 'patrol' || f.trick?.kind === 'strike' || f.owner || f.act) return; const v = Math.min(3, Math.abs(f.pos.x)) - (f.spec.tier === 'boss' ? 4 : 0); if (v > bs) { bs = v; bi = i; } }); if (bi < 0) return false; this.fishList.splice(bi, 1)[0].actor.dispose(); return true; };
+    const trim = (ok, max) => { while (this.fishList.filter(ok).length > max && spare(ok)); };
+    trim((f) => f.follow, q.follow); for (const i of spots) trim((f) => !f.follow && f.home === i, q.stay);
   }
+  _pickFor(home) {
+    const big = (s) => s.tier === 'boss' || s.tier === 'giant' || s.id === 'kihada', mine = this.fishList.filter((f) => (home === null ? f.follow : !f.follow && f.home === home) && big(f.spec)).length;
+    for (let k = 0; k < 8; k++) { const s = this._pickOne(home); if (!big(s) || mine < (home === null ? 2 : 1)) return s; } // 大鱼一多，画面就挤成一堆：每群最多两条，每处地形守着一条
+    return this._pickOne(home);
+  }
+  _pickOne(home) {
+    if (home !== null && Math.random() < 0.7) { const pool = this._getRealmSpecies().filter((s) => SPOT_DEFS[home].fish.includes(s.id) && this.loadedSet.has(s.id)); if (pool.length) return pool[Math.floor(Math.random() * pool.length)]; }
+    return this._pickSpecies(false);
+  }
+  // 跟着走的鱼太多就留几条在这里，太少就叫几条跟上：每秒看一次
+  _balance(dt) {
+    if (!this.roam || (this._balT = (this._balT ?? 0) - dt) > 0) return; this._balT = 1.3; const q = this._quota(), F = this.fishList.filter((f) => f.follow && !BUSY.has(f.aiState) && !f.trick && !f.act && Math.abs(f.pos.x) < FAR);
+    if (this.trip) return; if ((this._tidyT = (this._tidyT ?? 0) + 1) > 6 && !this.duel?.hush) { this._tidyT = 0; this.syncFishDensity(true); } // 每隔几秒看一眼各处的鱼够不够
+    const all = this.fishList.filter((f) => f.follow).length;
+    if (all > q.follow + 1) { const f = F.filter((v) => !v.owner).sort((a, b) => Math.abs(b.pos.x) - Math.abs(a.pos.x))[0] ?? (all > FOLLOW_MAX ? F.sort((a, b) => (a.owner?.last ?? 0) - (b.owner?.last ?? 0))[0] : null); if (f) { f.follow = false; f.home = this.currentSpot; } }
+    else if (all < q.follow) { const f = this.fishList.find((v) => !v.follow && !v.sent && v.home === this.currentSpot && !BUSY.has(v.aiState) && !v.goto); if (f) f.follow = true; }
+  }
+  // 把看不见的鱼叫到眼前：从画面边上游进来（它的主人说话了）
+  summon(f) {
+    if (BUSY.has(f.aiState) || f.trick?.kind === 'strike') return; f.goto = f.sent = false; f.follow = true; if (Math.abs(f.pos.x) < 1.5) return;
+    const d = Math.random() < 0.5 ? 1 : -1; f.pos.set(-d * (1.32 + f.actor.length * 0.3), rnd(-0.35, 0.3), rnd(-0.1, 0.3)); f.yaw = d * Math.PI / 2; f.act = null; f.actor.object.position.copy(f.pos);
+  }
+  // 鱼主人说「去3号」「去石洞」：鱼自己游过去，待在那里
+  sendTo(f, i) { if (!this.roam || BUSY.has(f.aiState) || f.trick?.kind === 'strike') return false; f.follow = false; f.sent = true; f.home = i; f.goto = Math.abs(this.spotX(i)) > 0.5; f.act = null; f.trick = null; return true; }
 
   // ==================== 4. 外部控制接口 ====================
   async setRealm(realm) {
@@ -520,7 +566,7 @@ export class FishStage {
     this.clearShowcase(false);
     // 目标水域的鱼种第一次用到才下载；下载完之前，原来的水域照常钓鱼
     try {
-      await this.ensureSpeciesLoaded(this._getRealmSpecies(realm).map((s) => s.id));
+      await Promise.all([this.ensureSpeciesLoaded(this._getRealmSpecies(realm).map((s) => s.id)), this.world.prepare(realm)]);
     } catch {
       this.cb.onLog?.('鱼种没有下载成功，还留在原来的水域，请稍后再切一次');
       return;
@@ -643,12 +689,10 @@ export class FishStage {
   }
 
   selectSpot(spotIdx) {
-    this.currentSpot = Math.max(0, Math.min(SPOT_DEFS.length - 1, spotIdx));
-    this.transitionTimer = 0.85;
-    this.setCameraMode('underwater');
-    // 切换钓位时让鱼群略微洗牌，增强真实感
-    this.cb.onLog?.(`切换至 ${SPOT_DEFS[this.currentSpot].name}`);
-    this.triggerChum(Math.min(2, this.currentSpot));
+    const i = Math.max(0, Math.min(SPOT_DEFS.length - 1, spotIdx));
+    this.setCameraMode('underwater'); this.travelTo(i, true); // 镜头真的游过去，不是闪一下
+    this.cb.onLog?.(`前往 ${i + 1}号 · ${this.spotName(i)}`);
+    this.gifts.after(1.6, () => this.triggerChum(Math.min(this.roam ? 3 : 2, i)));
   }
 
   claimHook(hookIdx, user) {
@@ -662,7 +706,7 @@ export class FishStage {
   setBait(hookIdx, baitId, user) {
     const h = this.hooks[hookIdx] || this.hooks[1];
     if (user) h.user = String(user).slice(0, 10);
-    h.baitId = baitId;
+    h.baitId = baitId; h.fed = this.time;
     this._syncBaitVisual(h);
     return baitId === 'lollipop' || baitId === 'sunglasses' ? this.triggerChum(h.id) : null;
   }
@@ -671,7 +715,8 @@ export class FishStage {
     const h = this.hooks[hookIdx];
     if (!h) return null;
     // 真的有一团饵从水面落下来，到钩边散成窝料，鱼才开始往这边聚
-    return this.tackle.throwBall(h, true, () => { h.chumTimer = 14; });
+    h.fed = this.time; const at = this.near(h).clone();
+    return this.tackle.throwBall(h, true, () => { h.chumTimer = 14; if (at.x !== h.basePos.x) this.lures.push({ pos: at, t: 5, r: 0.9 }); });
   }
 
   triggerCrayfish() {
@@ -703,9 +748,11 @@ export class FishStage {
     const idle = (x) => x?.phase === 'waiting' && !x.strike && !x.duel;
     if (!idle(h)) h = this.hooks.find(idle);
     if (!h) return false;
+    if (this.roam) { this.wantAt = this.time; if (Math.abs(h.basePos.x) > 0.9 || (this.trip && this.trip.i !== h.id)) { this.travelTo(h.id, true); return false; } } // 金竿在别的钓位：镜头先赶过去，到了再播
 
     const freeFish = this.fishList.filter((f) => ['patrol', 'approach', 'inspect', 'range'].includes(f.aiState) && f.trick?.kind !== 'strike');
     if (freeFish.length === 0) return false;
+    const close = freeFish.filter((f) => Math.abs(f.pos.x) < 1.8); if (close.length) freeFish.splice(0, freeFish.length, ...close); // 只叫附近的鱼
 
     let chosen = forceGiant
       ? freeFish.find((f) => f.spec.tier === 'boss' || f.spec.tier === 'giant')
@@ -719,6 +766,7 @@ export class FishStage {
     }
 
     // 鱼从它所在的地方全速冲过来咬，不是凭空出现在钩边
+    if (Math.abs(chosen.pos.x) > 1.8) this.summon(chosen); chosen.act = null;
     chosen.trick = { kind: 'strike', t: 2.2 };
     chosen.aiState = 'patrol';
     h.strike = { fish: chosen, forceGiant, paidUser };
@@ -741,7 +789,7 @@ export class FishStage {
     if (!n) return f;
     this.fishList.pop();
     this.fishList[i] = n;
-    n.yaw = f.yaw; n.owner = f.owner; n.hold = f.hold;
+    n.yaw = f.yaw; n.owner = f.owner; n.hold = f.hold; n.follow = f.follow; n.home = f.home; n.slot = f.slot; n.goto = f.goto; n.sent = f.sent; f.act = null; n.bold = f.bold; n.play = f.play; n.greed = f.greed;
     this.world.bubbles(n.pos, 30, 0.05 + Math.max(f.lengthCm, n.lengthCm) * 0.0028, 0.022, 0.05);
     f.actor.dispose();
     return n;
@@ -765,7 +813,7 @@ export class FishStage {
       : fish.weightJin;
 
     h.strike = null;
-    fish.trick = null;
+    fish.trick = null; fish.act = null; if (!isGiant) this.social?.startle(h.basePos.x, h.basePos.y, h.basePos.z, 0.8); // 旁边的鱼吓一跳
     h.phase = 'bite';
     h.phaseTimer = 0.85;
     h.tension = isGiant ? 0.42 : 0.24;
@@ -1018,7 +1066,7 @@ export class FishStage {
 
   // 浮漂：平时随水轻晃，试探时点动，中鱼黑漂
   _updateFloat(h, dt) {
-    const f = h.float, on = Boolean(this.world.fullView) && h.lift < 0.5 && ['waiting', 'bite', 'hooked'].includes(h.phase);
+    const f = h.float, on = Boolean(this.world.fullView) && !h.far && h.lift < 0.5 && ['waiting', 'bite', 'hooked'].includes(h.phase);
     f.visible = on;
     if (!on) return;
     const near = h.phase === 'waiting' && !h.duel && this.fishList.some((q) => (q.aiState === 'inspect' || q.aiState === 'range') && q.pos.distanceTo(h.group.position) < 0.45);
@@ -1091,6 +1139,7 @@ export class FishStage {
       );
       this._camTargetLook.set(0, -0.04, 0);
     }
+    if (this.tripV && !this.showcase) { this._camTargetLook.x += THREE.MathUtils.clamp(this.tripV, -1.6, 1.6) * 0.26; this._camTargetPos.y += 0.05 * Math.min(1, Math.abs(this.tripV)); } // 游动的时候微微侧过去，看着前面
   }
 
   update(rawDt) {
@@ -1117,12 +1166,13 @@ export class FishStage {
       this._fpsAccum = 0;
     }
 
-    this.duel?.tick(dt, rawDt);
+    this._travel(dt); this._balance(dt);
+    this.duel?.tick(dt, rawDt); this.social?.tick(dt);
 
     // 鱼钩状态、红蚯蚓微光与窝料更新
     for (const h of this.hooks) {
       if (h.chumTimer > 0) h.chumTimer = Math.max(0, h.chumTimer - dt);
-      if (h.chumTimer > 0 && !this.duel?.close && Math.random() < dt * 7) { // 窝料持续雾化：细碎颗粒往下飘
+      if (h.chumTimer > 0 && !h.far && !this.duel?.close && Math.random() < dt * 7) { // 窝料持续雾化：细碎颗粒往下飘
         this.tackle.crumb(h.basePos.x + (Math.random() - 0.5) * 0.24, h.basePos.y + 0.26, h.basePos.z - 0.06, 1, { r: 0.05, v: 0.05 });
         if (Math.random() < 0.10) this.world.puffs(h.basePos.x, this.world.at(h.basePos).y + 0.05, h.basePos.z + this.pond.position.z - 0.08, 1, { r: 0.08, size: 0.24, v: 0.04, up: 0.02, life: 4, color: [0.165, 0.098, 0.040], alpha: 0.16 });
       }
@@ -1132,7 +1182,7 @@ export class FishStage {
       const q = h.sway, sd = Math.min(dt, 0.02); q.vx += (-q.x * 120 - q.vx * 5) * sd; q.vy += (-q.y * 150 - q.vy * 7) * sd; q.x += q.vx * sd; q.y += q.vy * sd; // 饵被啄一下：荡开再慢慢停
       if (h.whip && (h.whip.t += dt) > 0.8) h.whip = null;
       h.lift += ((this.duel?.clear && !h.duel && h.phase === 'waiting' && !h.strike ? 1 : 0) - h.lift) * (1 - Math.exp(-dt * 2.6)); if (h.lift < 0.002) h.lift = 0; // 有人中了大鱼：别的钓位把线收起来让开，打完再放下去
-      h.group.position.set(h.basePos.x + q.x, h.basePos.y + bob + q.y + h.lift * 2.6, h.basePos.z); h.line.mesh.visible = h.group.visible = h.lift < 0.96;
+      h.group.position.set(h.basePos.x + q.x, h.basePos.y + bob + q.y + h.lift * 2.6, h.basePos.z); h.line.mesh.visible = h.group.visible = h.lift < 0.96 && !h.far;
       this._advanceHookPhase(h, dt);
       this._updateFloat(h, dt);
     }
@@ -1153,10 +1203,10 @@ export class FishStage {
     // 轻度 Boids 防穿模（仅对自由游动鱼）
     for (let i = 0; i < this.fishList.length; i++) {
       const a = this.fishList[i];
-      if (BUSY.has(a.aiState)) continue;
+      if (a.far || BUSY.has(a.aiState)) continue;
       for (let j = i + 1; j < this.fishList.length; j++) {
         const b = this.fishList[j];
-        if (BUSY.has(b.aiState)) continue;
+        if (b.far || BUSY.has(b.aiState) || (a.act && b.act && (a.act.m === b || b.act.m === a || a.act.m === b.act.m))) continue; // 正在互相打招呼、结队的，本来就要靠近
         const dx = a.pos.x - b.pos.x;
         const dy = a.pos.y - b.pos.y;
         const dz = a.pos.z - b.pos.z;
@@ -1176,7 +1226,9 @@ export class FishStage {
       const a = f.actor;
       const lockedHook = f.targetHookId >= 0 ? this.hooks[f.targetHookId] : null;
 
+      f.far = Math.abs(f.pos.x) > FAR && !BUSY.has(f.aiState); a.object.visible = !f.far;
       if (f.aiState === 'duel') continue; // 对决里的鱼由 duel.js 指挥
+      if (f.far) { this._swimFar(f, dt); continue; }
       if (f.aiState === 'bite' && lockedHook) {
         // 鱼嘴贴合鱼钩并 9° 咬钩摇头
         a.drive = null;
@@ -1245,6 +1297,9 @@ export class FishStage {
           a.setMotion(f.scare > 0 ? 'power' : 'swim'); this._swimFree(f, dt, -3.5); continue;
         }
         f.scare = undefined;
+        if (f.act && this.social) { // 正在和别的鱼互动；贪吃的看见有东西掉下来就顾不上了
+          if (!['startle', 'chase', 'flee'].includes(f.act.k) && f.greed > 0.25 && this.lures.some((l) => f.pos.distanceTo(l.pos) < l.r * 0.8)) this.social._end(f); else if (this.social.steer(f, dt)) continue;
+        }
         if (tr) {
           tr.t -= dt;
           if (tr.kind === 'strike') {
@@ -1274,7 +1329,7 @@ export class FishStage {
           let ld = 9;
           for (const l of this.lures) { const d = f.pos.distanceTo(l.pos); if (d < l.r && d < ld) { ld = d; lure = l; } }
         }
-        if (this.disturbTimer > 0 && f.pos.length() < 0.72) {
+        if (this.disturbTimer > 0 && !this.trip && f.pos.length() < 0.72) {
           f.aiState = 'flee';
           f.fleeDir = f.pos.x >= 0 ? 1 : -1;
           a.setMotion('power');
@@ -1291,7 +1346,7 @@ export class FishStage {
           }
         }
 
-        if (lure && f.aiState !== 'inspect' && f.aiState !== 'range') { // 抢食：直奔正在落下来的蚯蚓和碎饵
+        f.lure = lure; if (lure && f.aiState !== 'inspect' && f.aiState !== 'range') { // 抢食：直奔正在落下来的蚯蚓和碎饵
           const dx = lure.pos.x - f.pos.x, dy = lure.pos.y - f.pos.y, dz = lure.pos.z - f.pos.z, d = Math.hypot(dx, dy, dz), k = a.length * 0.47;
           f.aiState = 'patrol';
           f.turnRate = THREE.MathUtils.clamp(wrapAngle(Math.atan2(dx, dz) - f.yaw) * 3.4, -2.8, 2.8);
@@ -1299,7 +1354,7 @@ export class FishStage {
           f.pos.y += THREE.MathUtils.clamp(dy, -0.5, 0.5) * dt * 1.8;
           if (d < k + 0.08) f.turnRate *= 0.15; // 已经到嘴边：不原地打转
           a.setMotion(d > 0.45 ? 'power' : 'swim');
-          if (lure.eat && Math.hypot(f.pos.x + Math.sin(f.yaw) * k - lure.pos.x, dy, f.pos.z + Math.cos(f.yaw) * k - lure.pos.z) < 0.06 + a.length * 0.05) { lure.dead = true; lure.eat(f); }
+          if (lure.eat && Math.hypot(f.pos.x + Math.sin(f.yaw) * k - lure.pos.x, dy, f.pos.z + Math.cos(f.yaw) * k - lure.pos.z) < 0.06 + a.length * 0.05) { lure.dead = true; lure.eat(f); this.social?.ate(f); } else this.social?.contest(f, lure);
         } else if (bestHook) {
           const d = f.pos.distanceTo(bestHook.group.position);
           const dx = bestHook.group.position.x - f.pos.x;
@@ -1341,15 +1396,19 @@ export class FishStage {
         } else {
           f.aiState = 'patrol';
           a.setMotion('swim');
-          f.desiredSpeed = f.baseSpeed * this.params.fishSpeed * (this.duel ? (Math.abs(f.pos.x) > 0.95 || f.pos.z < -1 ? 2.2 : 0.82) : 1); // 平时游得慢一点；刚才躲远的鱼先快点游回来
-          // 柔和边界回转（始终留在 9:16 视野内往返巡游）；主人正在说话的鱼不出画，并且往前靠一点
+          const v = this.tripV, hx = f.follow ? 0 : this.spotX(f.home), rx = f.pos.x - hx, moving = f.follow && Math.abs(v) > 0.12; // rx：离自己那片水的中心多远
+          f.desiredSpeed = f.baseSpeed * this.params.fishSpeed * (this.duel ? (Math.abs(rx) > 1.0 || f.pos.z < -1 ? 2.2 : 0.82) : 1); // 平时游得慢一点；刚才躲远的鱼先快点游回来
+          // 柔和边界回转（始终留在自己那片水里往返巡游）；主人正在说话的鱼不出画，并且往前靠一点
           let goalYaw = f.yaw;
-          const edge = f.hold > 0 ? 0.34 : 0.86;
+          const edge = f.hold > 0 ? 0.34 : f.follow ? 0.86 : 1.05;
           if (f.hold > 0) f.pos.z += (0.46 - a.length * 0.62 - f.pos.z) * Math.min(1, dt * 0.9);
-          if (f.pos.x > edge) goalYaw = -Math.PI / 2;
-          else if (f.pos.x < -edge) goalYaw = Math.PI / 2;
+          if (moving) { // 镜头在走：跟着它一起游，谁落后了谁快一点
+            const dir = Math.sign(v); goalYaw = dir * (Math.PI / 2 - 0.10 * Math.sin(this.time * 0.7 + f.bobPhase)); f.desiredSpeed = Math.max(0.12, Math.abs(v) * 1.02 + THREE.MathUtils.clamp(((f.hold > 0 ? f.slot * 0.4 : f.slot) - f.pos.x) * dir * 1.1, -0.6, 0.9)); a.setMotion(f.desiredSpeed > 0.75 + a.length * 0.3 ? 'power' : 'swim');
+          } else if (rx > edge) goalYaw = -Math.PI / 2;
+          else if (rx < -edge) goalYaw = Math.PI / 2;
           else if (Math.abs(f.pos.z) > 0.58) goalYaw = Math.atan2(Math.sin(f.yaw), -Math.sign(f.pos.z) * 0.6);
           else goalYaw = (Math.sin(f.yaw) >= 0 ? Math.PI / 2 : -Math.PI / 2) + Math.sin(this.time * 0.45 + f.bobPhase) * 0.14;
+          if (f.goto && Math.abs(rx) < 0.6) f.goto = false;
 
           const err = wrapAngle(goalYaw - f.yaw);
           f.turnRate = THREE.MathUtils.clamp(err * 1.45, -1.35, 1.35);
@@ -1474,6 +1533,13 @@ export class FishStage {
     this.tackle.update(dt, this.time);
     this.gifts.update(dt, this.time);
     this._watchSpeed(rawDt);
+  }
+
+  // 画面外的鱼：只挪位置，不算动作
+  _swimFar(f, dt) {
+    const hx = f.follow ? 0 : this.spotX(f.home), off = hx - f.pos.x, away = Math.abs(off) > 0.9; if (away) f.yaw = Math.sign(off) * Math.PI / 2; f.aiState = 'patrol'; f.trick = null; f.act = null;
+    if (f.follow && Math.abs(this.tripV) < 0.3 && Math.abs(f.pos.x) > FAR + 0.4) f.pos.x = Math.sign(f.pos.x) * (FAR + 0.4); // 掉队的：从画面边上不远的地方跟回来
+    f.pos.x += Math.sin(f.yaw) * f.baseSpeed * (away ? 2.4 : 0.8) * dt; if (Math.abs(off) < 0.6) f.goto = false; f.actor.object.position.copy(f.pos);
   }
 
   // 按 desiredSpeed / turnRate 游一步：用 fish.currentSpeed 真实驱动前进（含一冲一滑的变速）

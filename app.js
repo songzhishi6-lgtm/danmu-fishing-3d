@@ -1,4 +1,5 @@
-import { FishStage, FISH_SPECIES, MOTION_LIST, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=29';
+import { FishStage, FISH_SPECIES, MOTION_LIST, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=30';
+import { SoundFX } from './sound-fx.js?v=30';
 
 // ==================== 1. 常量与配置 ====================
 const CAM_META = {
@@ -124,37 +125,9 @@ const state = {
 };
 
 // ==================== 3. Web Audio 音效与合规语音 ====================
-let audioCtx = null;
-function playSfx(type) {
-  if (!state.sfxOn) return;
-  try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-    const now = audioCtx.currentTime;
-    const osc = audioCtx.createOscillator();
-    const g = audioCtx.createGain();
-    osc.connect(g); g.connect(audioCtx.destination);
-    if (type === 'bite') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(240, now + 0.14);
-      g.gain.setValueAtTime(0.08, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-      osc.start(now); osc.stop(now + 0.16);
-    } else if (type === 'catch') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(587, now);
-      osc.frequency.setValueAtTime(880, now + 0.08);
-      g.gain.setValueAtTime(0.09, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-      osc.start(now); osc.stop(now + 0.28);
-    } else {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(260, now);
-      osc.frequency.exponentialRampToValueAtTime(95, now + 0.2);
-      g.gain.setValueAtTime(0.06, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      osc.start(now); osc.stop(now + 0.22);
-    }
-  } catch { /* ignore */ }
-}
+const sfx = new SoundFX();
+for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => sfx.unlock(), { once: true });
+function playSfx(type) { if (type === 'bite') sfx.playBite(); else if (type === 'catch') sfx.playCatch(); else sfx.playSnap(); }
 
 function speakAI(raw) {
   let clean = String(raw || '');
@@ -475,7 +448,7 @@ function bindEvents() {
   };
   bindToggle('toggle-autodir', (v) => `🎥 智能导播：${v ? '开' : '关'}`, (v) => stage.setAutoDirector(v));
   bindToggle('toggle-autosim', (v) => `🔥 热场模拟：${v ? '开' : '关'}`, (v) => { state.autoSim = v; });
-  bindToggle('toggle-sfx', (v) => `🔊 游戏音效：${v ? '开' : '关'}`, (v) => { state.sfxOn = v; });
+  bindToggle('toggle-sfx', (v) => `🔊 游戏音效：${v ? '开' : '关'}`, (v) => { state.sfxOn = v; sfx.setMuted(!v); });
   bindToggle('toggle-tts', (v) => `🗣️ AI语音：${v ? '开' : '关'}`, (v) => { state.ttsOn = v; });
   bindToggle('toggle-ad-watermark', (v) => `🏷️ 场景品牌水印：${v ? '开' : '关'}`, (v) => { els.brandWatermark.hidden = !v; });
   bindToggle('toggle-pip-pin', (v) => `📌 画中画常驻：${v ? '开' : '关'}`, (v) => {
@@ -629,8 +602,9 @@ bindEvents();
 stage.init();
 window.FishingDirectorV4 = stage;
 
-let last = performance.now(), badFrames = 0;
+let last = performance.now(), badFrames = 0, closed = false;
 function loop(ts) {
+  if (closed) return; // 页面正在关：画面已经释放，不再画下一帧
   requestAnimationFrame(loop); // 先约好下一帧：哪一帧出了错都不会让画面停住
   try { frame(ts); badFrames = 0; } catch (e) { if (!badFrames++) console.error('[主循环] 这一帧出错，已跳过', e); }
 }
@@ -663,7 +637,7 @@ function frame(ts) {
     if (ft.life <= 0) state.floats.splice(i, 1);
   }
 
-  stage.update(dt);
+  stage.update(dt); sfx.ambient(dt, stage.world.above);
   stage.render();
   renderFxOverlay();
 
@@ -684,8 +658,11 @@ requestAnimationFrame(loop);
 
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) last = performance.now();
+  sfx.setMuted(document.hidden || !state.sfxOn);
 });
-window.addEventListener('beforeunload', () => {
+window.addEventListener('pagehide', () => {
+  if (closed) return; closed = true;
   Object.values(state.videoUrls).forEach((u) => { if (u) URL.revokeObjectURL(u); });
-  stage.dispose();
+  sfx.dispose(); stage.dispose();
 });
+window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });

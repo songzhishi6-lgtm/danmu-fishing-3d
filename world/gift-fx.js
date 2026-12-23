@@ -1,8 +1,8 @@
 // 礼物、点赞在水里的样子：落下来的红蚯蚓、金竿的光柱和闪光、撒下的碎饵
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { WATER_GLSL } from './glsl.js?v=29';
-import { Pool, GLOW, L_UNDER, L_AIR, L_MIRROR } from './water-world.js?v=29';
+import { WATER_GLSL } from './glsl.js?v=30';
+import { Pool, GLOW, L_UNDER, L_AIR, L_MIRROR } from './water-world.js?v=30';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const WORMS = 10;
@@ -43,20 +43,21 @@ export class GiftFx {
     }
   }
 
+  shift(dx) { for (const w of this.worms) { w.pos.x -= dx; if (w.on) w.tx -= dx; } for (let i = 0; i < this.glint.n; i++) this.glint.A[i * 4] -= dx; }
   after(sec, fn) { this.later.push({ t: sec, fn }); }
 
   // 一把红蚯蚓从水面落下来：第一条落到钩上，其余的谁抢到归谁。返回第一条，送礼人的名字跟着它走
   dropWorms(h, n, onLand) {
-    let lead = null; const top = this.stage.topY(h.basePos.z);
+    let lead = null; const b = this.stage.near(h).clone(), top = this.stage.topY(b.z); // 钓位不在画面里：就落在眼前
     for (let i = 0; i < n; i++) {
       const w = this.worms.find((v) => !v.on); if (!w) break;
-      const b = h.basePos, first = !lead; lead ??= w;
-      Object.assign(w, { on: true, t: -i * 0.09, vy: -1.7, spin: rnd(-2.4, 2.4), q: Math.random() * 6.28, tx: first ? b.x : b.x + rnd(-0.34, 0.34), tz: first ? b.z : b.z + rnd(-0.20, 0.16), h: first ? h : null, onLand: first ? onLand : null, lure: null });
+      const first = !lead; lead ??= w;
+      Object.assign(w, { on: true, t: -i * 0.09, vy: -1.7, spin: rnd(-2.4, 2.4), q: Math.random() * 6.28, tx: first ? b.x : b.x + rnd(-0.34, 0.34), tz: first ? b.z : b.z + rnd(-0.20, 0.16), h: first ? h : null, land: b.y, onLand: first ? onLand : null, lure: null });
       w.pos.set(b.x + rnd(-0.14, 0.14), top + rnd(0, 0.05), b.z + rnd(-0.08, 0.08)); w.root.rotation.set(rnd(-1, 1), rnd(0, 6), rnd(-1, 1)); w.root.scale.setScalar(w.root.userData.k);
       this.world.ripple(w.pos.x, this.world.at(w.pos).z, 0.032, 0.006, 0.05);
     }
     if (!lead) onLand?.(); // 同时落下的已经够多：直接生效，礼物不会白送
-    return lead ?? { on: false, pos: h.basePos };
+    return lead ?? { on: false, pos: b };
   }
   _wormOff(w) { w.on = false; w.root.visible = false; if (w.lure) w.lure.dead = true; w.lure = null; }
 
@@ -78,7 +79,7 @@ export class GiftFx {
       w.vy += ((w.h ? -0.78 : -0.42) - w.vy) * Math.min(1, dt * 2.4); p.y += w.vy * dt;
       p.x += ((w.tx - p.x) * 1.8 + Math.sin(time * 2.6 + w.q) * 0.05) * dt; p.z += (w.tz - p.z) * dt * 1.8; r.x += w.spin * dt * 0.7; r.z += w.spin * dt * 0.5;
       if (w.vy < -0.8 && Math.random() < dt * 22) world.bubbles(p, 1, 0.02, 0.008, 0.04);
-      if (w.h) { if (p.y <= w.h.basePos.y + 0.01) { this._wormOff(w); world.bubbles(p, 5, 0.03, 0.010); stage.tackle.crumb(p.x, p.y, p.z, 5, { r: 0.03, v: 0.12 }); w.onLand?.(); } continue; }
+      if (w.h) { if (p.y <= w.land + 0.01) { this._wormOff(w); world.bubbles(p, 5, 0.03, 0.010); stage.tackle.crumb(p.x, p.y, p.z, 5, { r: 0.03, v: 0.12 }); w.onLand?.(); } continue; }
       if (!w.lure && p.y < 1.0) { const lure = { pos: p, t: 9, r: 0.95, eat: () => { this._wormOff(w); world.bubbles(p, 4, 0.03, 0.009); stage.tackle.crumb(p.x, p.y, p.z, 4, { r: 0.02, v: 0.14 }); } }; w.lure = lure; stage.lures.push(lure); }
       if (p.y < -0.86) { const k = Math.min(1, (p.y + 0.98) / 0.12); w.root.scale.setScalar(Math.max(0.01, w.root.userData.k * k)); if (k <= 0.02) this._wormOff(w); }
     }
@@ -87,7 +88,7 @@ export class GiftFx {
       const i = h.id, f = h.hooked?.paid ? h.hooked.fish : h.strike?.paidUser ? h.strike.fish : null, air = h.phase === 'air' && h.hooked?.breached, m = this.beams[i];
       this.k[i] += ((f && !air ? 1 : 0) - this.k[i]) * Math.min(1, dt * (f ? 3.2 : 2.2));
       m.visible = this.k[i] > 0.01; m.material.uniforms.uK.value = this.k[i];
-      if (m.visible) { const t = h.hooked?.fish?.pos ?? h.basePos; m.position.x += (t.x - m.position.x) * Math.min(1, dt * 5); m.position.set(m.position.x, -1.35, t.z - 0.12); } else m.position.x = h.basePos.x;
+      if (m.visible) { const t = h.hooked?.fish?.pos ?? h.basePos; m.position.x += (t.x - m.position.x) * Math.min(1, dt * 5); m.position.set(m.position.x, -1.35, t.z - 0.12); } else m.position.x = stage.near(h).x;
       if (!f || !h.hooked) continue;
       const L = f.actor.length, n = dt * (air ? 34 : 22);
       for (let c = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0); c > 0; c--) {

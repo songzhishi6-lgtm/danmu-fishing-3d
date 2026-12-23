@@ -1,11 +1,12 @@
-import { FishStage, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=29';
-import { SoundFX } from './sound-fx.js?v=29';
-import { DouyinBridge } from './douyin-bridge.js?v=29';
-import { ViewerFish } from './viewer-fish.js?v=29';
-import { Match } from './match.js?v=29';
-import { Duel } from './duel.js?v=29';
-import { DuelHud, BOT, slowWorms } from './duel-hud.js?v=29';
-import { screenName } from './gateway/live-events.js?v=29';
+import { FishStage, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=30';
+import { SoundFX } from './sound-fx.js?v=30';
+import { DouyinBridge } from './douyin-bridge.js?v=30';
+import { ViewerFish } from './viewer-fish.js?v=30';
+import { Match } from './match.js?v=30';
+import { Duel } from './duel.js?v=30';
+import { Social } from './fish-social.js?v=30';
+import { DuelHud, BOT, slowWorms } from './duel-hud.js?v=30';
+import { screenName } from './gateway/live-events.js?v=30';
 
 // 正式开播：live.html?live=1&ws=ws://127.0.0.1:9001/douyin&win=5
 // 关闭一切模拟数据，自动进入纯净画面并连接网关
@@ -69,7 +70,8 @@ const state = {
   askAt: -99,
   later: [],    // 画面正紧张时送来的饵：{ key, name, giftId, hookIdx, count }，等平静了再一份份撒
   laterIn: 0,
-  chipX: [68, 203, 337, 472], // 四个钩位头像当前的横坐标
+  chipX: [68, 203, 337, 472], // 四个钓位头像的横坐标：和下面的水路图对齐
+  boats: [0, 0, 0, 0],        // 每个钓位离镜头有多近（1 = 就在眼前），用来调明暗
 };
 
 // ==================== 3. 初始化 FishStage + SoundFX ====================
@@ -134,6 +136,7 @@ const stage = new FishStage(threeCanvas, {
     pushComment('系统提示', `贵州淡水 ${speciesCount} 款着色器 3D 鱼已秒开（当前同屏 ${fishCount} 条，切海洋按需加载其余 20 款）`, true);
   },
   onRealmChange: (realm) => {
+    pins.forEach((b, i) => { b.querySelector('strong').textContent = `${i + 1}号 · ${stage.spotName(i)}`; });
     document.querySelectorAll('[data-realm]').forEach((b) => b.classList.toggle('active', b.dataset.realm === realm));
   },
   onBite: ({ hookId, user: rawUser, speciesCn, weightJin, isGiant, phase, duel: isDuel }) => {
@@ -155,7 +158,7 @@ const stage = new FishStage(threeCanvas, {
     if (isDuel) { /* 结果由记分牌显示 */ } else if (isGiant) {
       if (!cinematic) showWinToast(`${user} 拉起 ${weightJin}斤 ${speciesCn}！`); // 有出水特写的，字幕已经打在画面上
     } else {
-      state.floats.push({ x: W * (0.2 + hookId * 0.2), y: 420, text: `+${weightJin}斤 ${speciesCn}`, color: '#e6fbff', size: 13, life: 1.4, maxLife: 1.4 });
+      state.floats.push({ x: hookX(hookId), y: 420, text: `+${weightJin}斤 ${speciesCn}`, color: '#e6fbff', size: 13, life: 1.4, maxLife: 1.4 });
     }
     saveProgress();
     if (owner && owner.name !== user) pushComment(user, `钓起了 ${owner.name} 的${speciesCn} ${weightJin}斤`, true);
@@ -167,7 +170,7 @@ const stage = new FishStage(threeCanvas, {
     pushComment(user, `${hookId + 1}号钩切线跑了 ${weightJin}斤${speciesCn}`, false);
     if (isDuel) return;
     sfx.playSnap();
-    state.floats.push({ x: W * (0.2 + hookId * 0.2), y: 410, text: '切线跑鱼!', color: '#ff8a9b', size: 15, life: 1.4, maxLife: 1.4 });
+    state.floats.push({ x: hookX(hookId), y: 410, text: '切线跑鱼!', color: '#ff8a9b', size: 15, life: 1.4, maxLife: 1.4 });
   },
   onCamChange: (mode) => {
     document.querySelectorAll('[data-cam]').forEach((b) => b.classList.toggle('active', b.dataset.cam === mode));
@@ -180,7 +183,8 @@ const stage = new FishStage(threeCanvas, {
     setTimeout(() => { flash.hidden = true; }, 560);
   },
   onLog: (msg) => pushComment('导播', msg, true)
-});
+}, { roam: true });
+const hookX = (i) => THREE_CLAMP(stage.getHookScreenPos(i).x, 90, W - 90);
 
 // ==================== 4. 声呐钓位针 ====================
 const pinsLayer = $('spot-pins-layer');
@@ -315,7 +319,7 @@ function triggerGift(who, giftId, hookIdx = state.selectedHook, count = 1) {
     showGiftCombo(user, BAIT_CONFIG.sunglasses.name, BAIT_CONFIG.sunglasses.icon, count);
     saveProgress();
     pushComment(user, `金竿特效 ×${count} 已排队，依次播放`, true);
-    if (!tense()) crowd.label(`${user} 的金竿${times}`, stage.hooks[hookIdx].basePos, null, 4);
+    if (!tense()) crowd.label(`${user} 的金竿${times}`, stage.near(stage.hooks[hookIdx]), null, 4);
     return;
   }
   // 有空位就让送礼人坐下；否则只给该钩换饵，不抢走别人的位子
@@ -342,7 +346,7 @@ function dropGift({ name, giftId, hookIdx, count, more = false }) {
   const user = more ? `${name} 等人` : name, times = count > 1 ? ` ×${count}` : '';
   if (giftId === 'crayfish') {
     stage.triggerCrayfish();
-    crowd.label(`${user} 放了只小龙虾`, stage.crayfish?.root.position ?? stage.hooks[3].basePos, () => (stage.crayfish?.root.visible ? stage.crayfish.root.position : null), 4.4);
+    crowd.label(`${user} 放了只小龙虾`, stage.crayfish?.root.position ?? stage.near(stage.hooks[3]), () => (stage.crayfish?.root.visible ? stage.crayfish.root.position : null), 4.4);
   } else if (giftId === 'flower') { // 蚯蚓真的从水面落下来，落到钩上才换饵；数量越多落得越多
     const lead = stage.gifts.dropWorms(stage.hooks[hookIdx], Math.min(7, 2 + count), () => stage.setBait(hookIdx, giftId));
     crowd.label(`${user} 送来红蚯蚓${times}`, lead.pos, () => (lead.on ? lead.pos : null));
@@ -350,7 +354,7 @@ function dropGift({ name, giftId, hookIdx, count, more = false }) {
   } else if (giftId === 'lollipop') {
     const ball = stage.setBait(hookIdx, giftId);
     for (let i = 1; i < Math.min(3, count); i++) stage.gifts.after(i * 0.4, () => { stage.triggerChum(hookIdx); sfx.playPlop(); });
-    crowd.label(`${user} 打重窝${times}`, ball?.m.position ?? stage.hooks[hookIdx].basePos, () => (ball?.on ? ball.m.position : null));
+    crowd.label(`${user} 打重窝${times}`, ball?.m.position ?? stage.near(stage.hooks[hookIdx]), () => (ball?.on ? ball.m.position : null));
     sfx.playPlop();
   } else stage.setBait(hookIdx, giftId);
 }
@@ -383,7 +387,8 @@ function takeSeat(idx, v) {
   if (q >= 0) seatQueue.splice(q, 1);
   if (isNew) {
     stage.setBait(idx, 'flower', v.name); // 钩上默认挂红蚯蚓
-    state.notice = { text: `${v.name} 坐上 ${idx + 1} 号钩`, until: state.time + 2.4 };
+    state.notice = { text: `${v.name} 坐上 ${idx + 1}号 · ${stage.spotName(idx)}`, until: state.time + 2.4 }; sfx.playCast();
+    if (duel.phase === 'calm' && duel.next && !duel.anglerOf(duel.next.id)) duel.next = null; // 镜头正要去没人的钓位：改去有人坐的
   }
 }
 
@@ -468,9 +473,21 @@ function hookOf(v) {
 // ---- 观众鱼、气泡、礼物标签 ----
 const chipY = () => TOP + 68;
 const crowd = new ViewerFish(stage, { seatOf, chipY, seatX: (i) => state.chipX[i] });
+// 鱼和鱼的来往：人机鱼自己会说话；观众的鱼只写一行谁找谁，不替主人开口
+const social = new Social(stage, {
+  sfx, say: (f, text) => crowd.chat(f, text),
+  note: (f, a, g, b) => { if (duel.phase === 'calm') state.notice = { text: `${f.owner.name} ${a} ${g.owner ? g.owner.name : g.spec.cn.replace(/^(野生|水库|银亮|彩鳞)/, '')} ${b}`, until: state.time + 2.6 }; }
+});
+// 「去3号」「去石洞」：返回第几个钓位，不是这种话就返回 -1
+const PLACES = [/芦苇|浅滩|珊瑚|花园/, /老村|村子|拱门|石拱/, /石洞|深潭|山洞|沉船/, /沉木|木湾|海扇|礁石/];
+function placeOf(text) {
+  const m = text.normalize('NFKC').match(/^(?:我要|我想|想|快)?(?:去|游去|游到|前往|搬到|搬去|到)\s*(.{1,8})$/); if (!m) return -1;
+  const n = m[1].match(/^([1-4一二两三四])\s*(?:号|号位|号钓位|号钩|号那边|那边)?$/); if (n) return '1234'.includes(n[1]) ? Number(n[1]) - 1 : { 一: 0, 二: 1, 两: 1, 三: 2, 四: 3 }[n[1]];
+  return PLACES.findIndex((r) => r.test(m[1]));
+}
 const HINTS = {
-  freshwater: ['发「鱼」，变成水里的一条鱼', '发 1~4，坐上钓位当钓手', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「锦鲤」「草鱼」，换成那种鱼', '有鱼了发「咬」，下一个上场就是你'],
-  marine: ['发「鱼」，变成水里的一条鱼', '发 1~4，坐上钓位当钓手', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「真鲷」「金枪鱼」，换成那种鱼', '有鱼了发「咬」，下一个上场就是你']
+  freshwater: ['发「鱼」，变成水里的一条鱼', '发 1~4，坐上钓位当钓手', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「锦鲤」「草鱼」，换成那种鱼', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到石洞那边', '有鱼了发「咬」，下一个上场就是你'],
+  marine: ['发「鱼」，变成水里的一条鱼', '发 1~4，坐上钓位当钓手', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「真鲷」「金枪鱼」，换成那种鱼', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到沉船那边', '有鱼了发「咬」，下一个上场就是你']
 };
 
 // ==================== 6. 鱼对钓鱼佬 ====================
@@ -479,12 +496,13 @@ const match = new Match({ win: num('win', 5, 1, 50) });
 const duel = new Duel(stage, match, {
   anglerOf: (i) => (seats[i] ? { key: seats[i].key, name: seats[i].user } : null), sfx, pace: num('pace', 1, 0.5, 2),
   on: {
+    go: (i) => { if (!state.notice) state.notice = { text: `游向 ${i + 1}号 · ${stage.spotName(i)}`, until: state.time + 3.2 }; },
     phase: (p, card) => {
       hud.phase(p, card);
       if (p === 'calm' && duel.n && duel.n % 3 === 2 && !state.half) basePip(8); // 每隔几场，平静的时候放几秒基地画面
     },
     result: (r, card) => {
-      hud.result(r, card); sfx.result?.(r.side);
+      hud.result(r, card); sfx.result(r.side);
       const s = card && seats[card.hook]; if (s && s.key === card.angler?.key) { s.played = true; s.until = seatQueue.length ? state.time + SEAT_AFTER : Math.max(s.until, state.time + SEAT_SECONDS); }
       if (r.side === 'a') spawnFireworks(W * 0.5, 330, 40, ['#ffd98a', '#ffb84d', '#fff4d6']); else spawnFireworks(W * 0.5, 330, 40, ['#8ff3e4', '#4fd6c6', '#e8fffa']);
       if (r.over) { duel.hold = true; state.half = { t: -4.4, win: r.side, done: false }; }
@@ -575,41 +593,25 @@ function renderFx() {
 
   // 水面上沿 4 根钩极简头像（零遮挡中央 3D 鱼群）；对决开始就收起来，把位置让给对阵条
   state.seatK += ((duel.phase === 'calm' || duel.phase === 'away' ? 1 : 0) * (state.half ? 0 : 1) - state.seatK) * 0.12;
-  if (stage.cameraMode !== 'aerial' && state.seatK > 0.02) {
-    // 镜头推近时钩位会挤到一边：头像之间至少留 66，不叠在一起
-    const order = hooks.map((h) => ({ i: h.id, x: THREE_CLAMP(h.screen.x, 42, W - 42) })).sort((a, b) => a.x - b.x);
-    order.forEach((c, i) => { if (i) c.x = Math.max(c.x, order[i - 1].x + 66); });
-    for (let i = order.length - 1, max = W - 42; i >= 0; i--, max -= 66) state.chipX[order[i].i] = Math.min(order[i].x, max);
+  if (state.seatK > 0.02) {
+    const Y = topChipY, X = state.chipX, C = fxCtx, laneY = Y + 73, at = (mx) => THREE_CLAMP(270 + mx * (404 / 10.2), 34, W - 34); // 大地图横着 10.2 米，正好对上四个头像
+    C.save(); C.textAlign = 'center'; C.textBaseline = 'middle'; C.lineJoin = 'round';
+    // 水路图：一条线、四个钓位；亮点 = 镜头现在在哪，小点 = 观众的鱼各自在哪
+    C.globalAlpha = state.seatK; C.lineWidth = 3; C.strokeStyle = 'rgba(3,18,22,.38)'; C.beginPath(); C.moveTo(X[0] - 26, laneY); C.lineTo(X[3] + 26, laneY); C.stroke(); C.lineWidth = 1.2; C.strokeStyle = 'rgba(214,240,234,.42)'; C.stroke();
+    for (const f of stage.fishList) if (f.owner) { C.fillStyle = 'rgba(169,234,217,.95)'; C.beginPath(); C.arc(at(stage.ox + f.pos.x), laneY + 5 * Math.sin(f.bobPhase * 9), 2.1, 0, Math.PI * 2); C.fill(); }
+    const cx = at(stage.ox), v = THREE_CLAMP(stage.tripV, -1, 1); C.fillStyle = 'rgba(255,214,122,.22)'; C.beginPath(); C.arc(cx, laneY, 9, 0, Math.PI * 2); C.fill(); C.fillStyle = '#ffd67a'; C.beginPath(); C.ellipse(cx, laneY, 4.4 + Math.abs(v) * 3.4, 4.4 - Math.abs(v) * 1.2, 0, 0, Math.PI * 2); C.fill();
     for (const h of hooks) {
-      const sx = state.chipX[h.id];
-      const isHit = h.phase === 'bite' || h.phase === 'hooked' || h.phase === 'air', empty = h.user === EMPTY_SEAT;
-
-      fxCtx.save();
-      fxCtx.globalAlpha = state.seatK;
-      fxCtx.strokeStyle = isHit ? 'rgba(255, 118, 102, 0.85)' : 'rgba(220, 244, 255, 0.24)';
-      fxCtx.lineWidth = isHit ? 1.8 : 1;
-      fxCtx.beginPath();
-      fxCtx.moveTo(sx, topChipY + (empty ? 64 : 48));
-      fxCtx.lineTo(sx, topChipY + 84);
-      fxCtx.stroke();
-
-      fxCtx.fillStyle = isHit ? 'rgba(254,44,85,0.92)' : 'rgba(0,0,0,0.48)';
-      fxCtx.beginPath(); fxCtx.arc(sx, topChipY + 13, 15, 0, Math.PI * 2); fxCtx.fill();
-      fxCtx.fillStyle = empty ? '#33505a' : h.color;
-      fxCtx.beginPath(); fxCtx.arc(sx, topChipY + 13, 12.2, 0, Math.PI * 2); fxCtx.fill();
-      fxCtx.fillStyle = '#fff';
-      fxCtx.font = 'bold 11px sans-serif';
-      fxCtx.textAlign = 'center';
-      fxCtx.textBaseline = 'middle';
-      fxCtx.fillText(empty ? '机' : h.user.slice(0, 1), sx, topChipY + 13.5);
-
-      fxCtx.font = `700 13px ${FONT}`;
-      fxCtx.lineJoin = 'round'; fxCtx.lineWidth = 3; fxCtx.strokeStyle = 'rgba(3,18,22,.62)';
-      const put = (t, y, c) => { fxCtx.strokeText(t, sx, y); fxCtx.fillStyle = c; fxCtx.fillText(t, sx, y); };
-      put(isHit ? '咬钩!' : empty ? BOT : h.user.slice(0, 5), topChipY + 39, isHit ? '#ffe082' : empty ? 'rgba(214,234,228,.75)' : '#ffd38a');
-      if (empty && !isHit) { fxCtx.font = `600 12px ${FONT}`; put(`发${h.id + 1}上场`, topChipY + 55, '#e9fbf5'); }
-      fxCtx.restore();
+      const sx = X[h.id], isHit = h.phase === 'bite' || h.phase === 'hooked' || h.phase === 'air', empty = h.user === EMPTY_SEAT;
+      const here = state.boats[h.id] += (THREE_CLAMP(1.35 - Math.abs(stage.spotX(h.id)) / 1.5, 0, 1) - state.boats[h.id]) * 0.12; C.globalAlpha = state.seatK * (isHit ? 1 : 0.55 + 0.45 * here);
+      if (here > 0.02) { C.strokeStyle = `rgba(255,214,122,${(0.85 * here).toFixed(3)})`; C.lineWidth = 1.6; C.beginPath(); C.arc(sx, Y + 13, 17.4, 0, Math.PI * 2); C.stroke(); }
+      C.fillStyle = isHit ? 'rgba(254,44,85,0.92)' : 'rgba(0,0,0,0.48)'; C.beginPath(); C.arc(sx, Y + 13, 15, 0, Math.PI * 2); C.fill();
+      C.fillStyle = empty ? '#33505a' : h.color; C.beginPath(); C.arc(sx, Y + 13, 12.2, 0, Math.PI * 2); C.fill();
+      C.fillStyle = '#fff'; C.font = 'bold 11px sans-serif'; C.fillText(empty ? '机' : h.user.slice(0, 1), sx, Y + 13.5);
+      C.lineWidth = 3; C.strokeStyle = 'rgba(3,18,22,.62)'; const put = (t, y, c) => { C.strokeText(t, sx, y); C.fillStyle = c; C.fillText(t, sx, y); };
+      C.font = `700 13px ${FONT}`; put(isHit ? '咬钩!' : empty ? `发${h.id + 1}上场` : h.user.slice(0, 5), Y + 39, isHit ? '#ffe082' : empty ? '#e9fbf5' : '#ffd38a');
+      C.font = `600 12px ${FONT}`; put(stage.spotName(h.id), Y + 56, here > 0.5 ? '#ffe2a3' : 'rgba(214,234,228,.86)');
     }
+    C.restore();
   }
 
   // 全景：钓位牌挂在各自的浮漂上方，一高一低错开，互不遮挡
@@ -617,7 +619,7 @@ function renderFx() {
     const px = viewport.clientHeight / H;
     pins.forEach((b, i) => {
       const s = stage.getSpotScreenPos(i), up = i % 2 ? 170 : 84;
-      b.style.insetInlineStart = `${(THREE_CLAMP(s.x, 72, W - 72) / W * 100).toFixed(2)}%`;
+      b.hidden = Boolean(stage.hooks[i].far); b.style.insetInlineStart = `${(THREE_CLAMP(s.x, 72, W - 72) / W * 100).toFixed(2)}%`;
       b.style.insetBlockStart = `${(THREE_CLAMP(s.y - up, 190, 620) / H * 100).toFixed(2)}%`;
       b.style.setProperty('--stem', `${Math.round((up - 50) * px)}px`);
     });
@@ -849,6 +851,8 @@ function handleComment(v, content, { isSelf = false, hide = false } = {}) {
     if (isSelf) state.selectedHook = idx;
     if (stage.cameraMode === 'aerial') stage.selectSpot(idx);
     const r = requestSeat(idx, v); if (calling()) hud.cheer('a', v.name, r === 'seated' ? `坐上 ${seatOf(v.key) + 1} 号钩` : r === 'queued' ? '排队等位' : '等下一轮');
+  } else if (placeOf(text) >= 0 && seatOf(v.key) < 0 && crowd.go(v, placeOf(text))) {
+    const i = placeOf(text); state.notice = { text: `${v.name} 的鱼游去 ${i + 1}号 · ${stage.spotName(i)}`, until: state.time + 2.6 }; if (!hide) pushComment(v.name, text, isSelf); return;
   } else if (campWord(v, text)) {
     return;
   } else if (/^(咬|上钩|吃饵|开吃|我来|报名)/.test(text) && wantBite(v)) {
@@ -912,6 +916,7 @@ window.FishingSeats = { seats, seatQueue, state };
 window.FishingCrowd = crowd;
 window.FishingDuel = duel;
 window.FishingHud = hud;
+window.FishingSfx = sfx;
 
 // ==================== 9. 启动主循环 ====================
 applyProduct(0);
@@ -930,8 +935,9 @@ if (PROD) {
 }
 stage.init();
 
-let last = performance.now(), badFrames = 0;
+let last = performance.now(), badFrames = 0, closed = false;
 function loop(ts) {
+  if (closed) return; // 页面正在关：画面已经释放，不再画下一帧
   requestAnimationFrame(loop); // 先约好下一帧：哪一帧出了错都不会让整场直播停在那里
   try { frame(ts); badFrames = 0; } catch (e) {
     if (!badFrames++) console.error('[主循环] 这一帧出错，已跳过', e);
@@ -988,6 +994,7 @@ function frame(ts) {
   crowd.tick(dt);
   hud.tick(dt);
   if (state.brandOff !== (duel.phase !== 'calm' && duel.phase !== 'away' || Boolean(state.half))) $('brand-chip').classList.toggle('away', state.brandOff = !state.brandOff);
+  sfx.ambient(dt, stage.world.above);
   const tInfo = stage.getActiveTension();
   sfx.tickTension(dt, tInfo.tension, tInfo.active && tInfo.phase !== 'bite' && !tensionOff());
   stage.render();
@@ -1014,10 +1021,12 @@ document.addEventListener('visibilitychange', () => {
     if (soundBtn?.getAttribute('aria-pressed') === 'true') sfx.setMuted(false);
   }
 });
-window.addEventListener('beforeunload', () => {
+window.addEventListener('pagehide', () => {
+  if (closed) return; closed = true;
   if (state.videoUrl) URL.revokeObjectURL(state.videoUrl);
   hideBasePip();
   bridge.dispose();
   sfx.dispose();
   stage.dispose();
 });
+window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); }); // 按「后退」回来时画面已经释放过，重新开一次

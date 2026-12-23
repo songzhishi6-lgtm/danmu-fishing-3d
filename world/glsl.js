@@ -5,7 +5,7 @@ export const WATER_GLSL = `
 #ifndef WORLD_WATER
 #define WORLD_WATER
 #define WY ${WATER_Y.toFixed(3)}
-uniform float uWT;
+uniform float uWT, uOX; // uOX：镜头现在停在大地图的哪里（横向，米）
 uniform sampler2D tCaus;
 uniform vec4 uCaus;   // 当前帧, 下一帧, 混合, 强度
 uniform vec3 uSunW;   // 水下光线方向（指向光源，已折射）
@@ -17,6 +17,7 @@ float causCell(vec2 uv, float f, vec2 gx, vec2 gy) {
 }
 // 水面波纹把阳光聚成的光网（离线光线追踪得到的 24 帧循环），平均值为 1
 float caustic(vec3 p) {
+  p.x += uOX;
   vec2 uv = (p.xz + uSunW.xz / uSunW.y * (WY - p.y)) / 1.6;
   vec2 gx = dFdx(uv) / vec2(6., 4.), gy = dFdy(uv) / vec2(6., 4.);
   return mix(causCell(uv, uCaus.x, gx, gy), causCell(uv, uCaus.y, gx, gy), uCaus.z);

@@ -1,13 +1,16 @@
 // 水世界：湖底、水草、水体、水面（上下两面）、山湖背景、水花、气泡。鱼的画法不变，只给它加上水纹光斑、水雾和出水后的湿润反光。
 import * as THREE from 'three';
-import { WATER_Y, WATER_GLSL, LAKE_GLSL, NOISE_GLSL, QUAD_VERT } from './glsl.js?v=29';
-import { Post } from './post.js?v=29';
+import { FISH_KEY, FISH_LIGHT, fishSkin } from './fish-skin.js?v=30';
+import { WATER_Y, WATER_GLSL, LAKE_GLSL, NOISE_GLSL, QUAD_VERT } from './glsl.js?v=30';
+import { Post } from './post.js?v=30';
 
 const DIR = './assets/world/';
 const VER = new URL(import.meta.url).search; // 素材跟着代码的版本号走，更新后不会用到浏览器里存的旧图
 export const L_UNDER = 0, L_AIR = 1, L_MIRROR = 2; // 图层：水下可见 / 水上可见 / 倒影可见
 // 发光的东西：只加亮，不动透明度。倒影里不会把水面遮黑，叠在主播自己的背景视频上也没有黑框
 export const GLOW = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
+const PLANTS = 110;
+export const SPOT_X = [-5.1, -1.7, 1.7, 5.1]; // 四个钓位在大地图上的位置（横向，米），和 blender_pipeline/make_map.py 一致
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const rnd = (a, b) => a + Math.random() * (b - a);
 const PALETTE = {
@@ -49,7 +52,7 @@ export class WaterWorld {
     this.time = 0; this.trash = []; this.patched = new WeakSet();
     const c3 = (v = 0) => ({ value: new THREE.Vector3(v, v, v) });
     this.u = {
-      uWT: { value: 0 }, tCaus: { value: null }, uCaus: { value: new THREE.Vector4(0, 1, 0, .62) }, uSunW: { value: V3(.36, 1, .10) },
+      uWT: { value: 0 }, uOX: { value: 0 }, tCaus: { value: null }, uCaus: { value: new THREE.Vector4(0, 1, 0, .62) }, uSunW: { value: V3(.36, 1, .10) },
       uDeep: c3(), uMid: c3(), uShal: c3(), uGlow: c3(), uAbs: c3(.2)
     };
     this.a = { tLake: { value: null }, uSun: { value: V3(.80, .34, -.49).normalize() }, uSunC: { value: V3(6.2, 4.7, 3.1) }, uTint: c3(1) };
@@ -87,40 +90,51 @@ export class WaterWorld {
     });
   }
 
-  // 实景湖底：沙地、沉木、每块石头、每丛珊瑚都单独完整渲染，各自贴在真实深度的网格上。镜头移动时，前景后面露出来的是真正渲染过的画面
+  // 实景大地图：18 米长，四处地形。每块石头、每段残墙、每丛珊瑚都单独完整渲染，各自贴在真实深度的网格上；镜头从旁边游过时，前景后面露出来的是真正渲染过的画面
+  // 按横向位置分成一段段，看不见的那几段不画
   _loadBed(kind) {
     this.beds ??= {};
+    const max = this.r.capabilities.maxTextureSize, bmp = new THREE.ImageBitmapLoader().setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none', ...(max < 8192 ? { resizeHeight: max, resizeQuality: 'high' } : {}) }); // 在后台解码，画面不会卡一下
     return this.beds[kind] ??= Promise.all([
-      new Promise((ok, no) => new THREE.TextureLoader().load(`${DIR}lakebed_${kind}.webp${VER}`, ok, undefined, no)), fetch(`${DIR}lakebed_${kind}.bin${VER}`).then((r) => r.arrayBuffer())
-    ]).then(([tex, buf]) => {
-      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; this.keep(tex);
-      const [count, aw, ah] = new Uint32Array(buf, 0, 3), C = [0, .02, 3.35], L = []; let off = 16, total = 0;
-      for (let l = 0; l < count; l++) {
-        const [nx, ny, x0, y0, cell, close] = new Uint32Array(buf, off, 6), n = nx * ny;
-        L.push({ nx, ny, x0, y0, cell, close, n, base: total, q: new Int16Array(buf, off + 32, n * 3), up: new Uint8Array(buf, off + 32 + n * 6, n) });
-        total += n; off += 32 + n * 7; off += -off & 3;
-      }
-      const pos = new Float32Array(total * 3), uv = new Float32Array(total * 2), up = new Uint8Array(total), idx = [], near = [], ground = [];
-      for (let l = count - 1; l >= 0; l--) { // 由近到远排：近处先画，被挡住的地方不用重复计算
-        const { nx, ny, x0, y0, cell, close, n, base, q } = L[l], raw = new Float32Array(n), d = new Float32Array(n); up.set(L[l].up, base);
-        for (let v = 0; v < n; v++) raw[v] = q[v * 3] === -32768 ? 0 : Math.hypot(q[v * 3] / 2048 - C[0], q[v * 3 + 1] / 2048 - C[1], q[v * 3 + 2] / 2048 - C[2]);
-        for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-          const v = j * nx + i; uv[(base + v) * 2] = (x0 + i * cell) / aw; uv[(base + v) * 2 + 1] = 1 - (y0 + j * cell) / ah; if (!raw[v]) continue;
-          let m = raw[v]; if (l) for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const y = j + b, x = i + a, w = y * nx + x; if (a * a + b * b <= 5 && y >= 0 && y < ny && x >= 0 && x < nx && raw[w] && raw[w] < m) m = raw[w]; }
-          d[v] = raw[v] > m * 1.06 ? m * 1.01 : raw[v]; // 珊瑚、树枝自己前后交叠的地方：前面那枝的深度向外扩两格，轮廓不会被拉扯
-          for (let k = 0; k < 3; k++) pos[(base + v) * 3 + k] = C[k] + (q[v * 3 + k] / 2048 - C[k]) * d[v] / raw[v];
-          if (!l) ground.push(pos[(base + v) * 3], pos[(base + v) * 3 + 1], pos[(base + v) * 3 + 2]);
+      new Promise((ok, no) => bmp.load(`${DIR}map_${kind}.webp${VER}`, ok, undefined, no)), fetch(`${DIR}map_${kind}.bin${VER}`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    ]).then(([img, buf]) => {
+      const tex = new THREE.Texture(img); tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.needsUpdate = true; this.keep(tex); this.r.initTexture(tex); img.close?.();
+      const [magic, count, aw, ah] = new Uint32Array(buf, 0, 4), BINS = new Map(), ground = []; if (magic !== 0x32444542) throw new Error('地图文件不对');
+      for (let l = 0, off = 16; l < count; l++) {
+        const [nx, ny, x0, y0, cell, flag] = new Uint32Array(buf, off, 6), cx = new Int32Array(buf, off + 24, 1)[0] / 2048, n = nx * ny, q = new Int16Array(buf, off + 32, n * 3); off += 32 + n * 6;
+        const pos = new Float32Array(n * 3), uv = new Float32Array(n * 2), ok = new Uint8Array(n);
+        if (flag & 2) { // 湖底：正交拼成的一整片，自带贴图坐标；顺手留一份高度，水草、沙尘要用
+          const t = new Uint16Array(buf, off, n * 2), y = new Float32Array(n); off += n * 4;
+          for (let v = 0; v < n; v++) { for (let k = 0; k < 3; k++) pos[v * 3 + k] = q[v * 3 + k] / 2048; y[v] = pos[v * 3 + 1]; uv[v * 2] = t[v * 2] / 8 / aw; uv[v * 2 + 1] = 1 - t[v * 2 + 1] / 8 / ah; ok[v] = 1; }
+          ground.push({ nx, ny, x0: pos[0], x1: pos[(nx - 1) * 3], z0: pos[2], z1: pos[(n - 1) * 3 + 2], y });
+        } else {
+          const C = [cx, .02, 3.35], raw = new Float32Array(n);
+          for (let v = 0; v < n; v++) raw[v] = q[v * 3] === -32768 ? 0 : Math.hypot(q[v * 3] / 2048 - C[0], q[v * 3 + 1] / 2048 - C[1], q[v * 3 + 2] / 2048 - C[2]);
+          for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+            const v = j * nx + i; uv[v * 2] = (x0 + i * cell) / aw; uv[v * 2 + 1] = 1 - (y0 + j * cell) / ah; if (!raw[v]) continue;
+            let m = raw[v]; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const y = j + b, x = i + a, w = y * nx + x; if (a * a + b * b <= 5 && y >= 0 && y < ny && x >= 0 && x < nx && raw[w] && raw[w] < m) m = raw[w]; }
+            const d = raw[v] > m * 1.06 ? m * 1.01 : raw[v]; ok[v] = 1; // 珊瑚、树枝自己前后交叠的地方：前面那枝的深度向外扩两格，轮廓不会被拉扯
+            for (let k = 0; k < 3; k++) pos[v * 3 + k] = C[k] + (q[v * 3 + k] / 2048 - C[k]) * d / raw[v];
+          }
         }
-        const tri = (a, b, c) => { if (!d[a] || !d[b] || !d[c]) return; idx.push(base + a, base + b, base + c); if (close) near.push(base + a, base + b, base + c); };
-        for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const v = j * nx + i; tri(v, v + nx, v + 1); tri(v + 1, v + nx, v + nx + 1); }
+        const up = new Uint8Array(buf, off, n); off += n; off += -off & 3;
+        const key = flag & 2 ? `g${Math.round((pos[0] + pos[(nx - 1) * 3]) / 2)}` : `o${Math.floor((cx + 9.1) / 2.6)}`, B = BINS.get(key) ?? { key, n: 0, L: [] }; BINS.set(key, B); B.L.push({ nx, ny, n, pos, uv, up, ok, base: B.n }); B.n += n;
       }
-      const P = new THREE.BufferAttribute(pos, 3), U = new THREE.BufferAttribute(uv, 2), N = new THREE.BufferAttribute(up, 1, true);
-      const mk = (ix) => { const g = this.keep(new THREE.BufferGeometry()); g.setAttribute('position', P); g.setAttribute('uv', U); g.setAttribute('aUp', N); g.setIndex(new THREE.BufferAttribute(new Uint32Array(ix), 1)); return g; };
-      const e = ground.slice(-3 * L[0].nx).filter((_, k) => k % 3 === 2), edge = e.reduce((a, b) => a + b, 0) / e.length;
-      return { tex, geo: mk(idx), apron: mk(near), pos: new Float32Array(ground), edge };
-    }).catch((e) => { console.warn('湖底没有加载成功', e); return null; });
+      const geos = [...BINS.values()].sort((a, b) => (a.key[0] < b.key[0] ? 1 : a.key[0] > b.key[0] ? -1 : 0)).map((B) => { // 物件在前、湖底在后；同一段里由近到远：近处先画，被挡住的地方不用重复计算
+        const pos = new Float32Array(B.n * 3), uv = new Float32Array(B.n * 2), up = new Uint8Array(B.n), idx = [];
+        for (let l = B.L.length - 1; l >= 0; l--) {
+          const { nx, ny, base, ok } = B.L[l]; pos.set(B.L[l].pos, base * 3); uv.set(B.L[l].uv, base * 2); up.set(B.L[l].up, base);
+          const tri = (a, b, c) => { if (ok[a] && ok[b] && ok[c]) idx.push(base + a, base + b, base + c); };
+          for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const v = j * nx + i; tri(v, v + nx, v + 1); tri(v + 1, v + nx, v + nx + 1); }
+        }
+        const g = this.keep(new THREE.BufferGeometry()); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('aUp', new THREE.BufferAttribute(up, 1, true)); g.setIndex(new THREE.BufferAttribute(B.n > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));
+        const box = g.boundingBox = new THREE.Box3(); for (let i = 0, p = V3(0, 0, 0); i < idx.length; i++) box.expandByPoint(p.fromArray(pos, idx[i] * 3)); g.boundingSphere = box.getBoundingSphere(new THREE.Sphere()); return g; // 空格子的坐标是 0，不能算进范围里
+      });
+      return { tex, geos, ground };
+    }).catch((e) => { console.warn('湖底没有加载成功', e); delete this.beds[kind]; return null; });
   }
 
+  prepare(realm) { return this._loadBed(PALETTE[realm === 'marine' ? 'marine' : 'freshwater'].bed); } // 先把那边的地图下好，再一起换
   async setRealm(realm) {
     this.realm = realm === 'marine' ? 'marine' : 'freshwater';
     const p = PALETTE[this.realm], u = this.u;
@@ -130,7 +144,9 @@ export class WaterWorld {
     this._buildEnv();
     const want = this.realm, bed = await this._loadBed(p.bed);
     if (!bed || this.realm !== want || this.disposed) return;
-    this.bed.geometry = bed.geo; this.apron.geometry = bed.apron; this.apron.position.z = 2 * bed.edge - .14; this.bed.material.uniforms.tBed.value = bed.tex; this.bed.material.uniforms.uK.value = p.bedK; this.bedPos = bed.pos; this.bed.visible = true;
+    this.bed.children.slice().forEach((m) => this.bed.remove(m));
+    for (const g of bed.geos) { const m = new THREE.Mesh(g, this.bedMat); m.renderOrder = -20; m.layers.set(L_UNDER); this.bed.add(m); }
+    this.bedMat.uniforms.tBed.value = bed.tex; this.bedMat.uniforms.uK.value = p.bedK; this.ground = bed.ground; this.bed.visible = true;
     this._placePlants();
   }
 
@@ -201,7 +217,7 @@ export class WaterWorld {
 
   _floor() {
     this.floor = new THREE.Group(); this.scene.add(this.floor);
-    this.bed = this.mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
+    this.bed = new THREE.Group(); this.bedMat = this.keep(new THREE.ShaderMaterial({
       uniforms: { ...this.u, tBed: { value: null }, uBlur: { value: 0 }, uK: { value: 1 }, uAmb: { value: V3(.46, .66, .56) }, uKey: { value: V3(1.55, 1.50, 1.18) } }, side: THREE.DoubleSide, alphaToCoverage: true,
       vertexShader: 'attribute float aUp; varying vec2 vUv; varying vec3 vW; varying float vUp; void main() { vUv = uv; vUp = aUp; vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
       fragmentShader: `${WATER_GLSL} varying vec2 vUv; varying vec3 vW; varying float vUp; uniform sampler2D tBed; uniform float uBlur, uK; uniform vec3 uAmb, uKey;
@@ -212,13 +228,12 @@ export class WaterWorld {
           vec3 c = t.rgb * uK * (uAmb + uKey * up * mix(1., .28 + ca * .98, .68 * smoothstep(-6.5, -.5, vW.z)));
           gl_FragColor = vec4(waterFog(c, rd, d), smoothstep(.3, .7, t.a));
         }`
-    }), -20, L_UNDER);
+    }));
     this.bed.visible = false; this.floor.add(this.bed);
-    this.apron = new THREE.Mesh(this.bed.geometry, this.bed.material); this.apron.frustumCulled = false; this.apron.renderOrder = -20; this.apron.visible = false; this.apron.scale.z = -1; this.floor.add(this.apron); // 近岸一侧：把湖底镜像接出去，叠住一点，不留缝
     // 水草
     const q = new THREE.PlaneGeometry(1, 1, 2, 16); q.translate(0, .5, 0);
     const g = new THREE.InstancedBufferGeometry(); g.index = q.index; g.setAttribute('position', q.attributes.position); g.setAttribute('uv', q.attributes.uv);
-    this.pA = new THREE.InstancedBufferAttribute(new Float32Array(22 * 4), 4); this.pB = new THREE.InstancedBufferAttribute(new Float32Array(22 * 4), 4); g.setAttribute('iA', this.pA); g.setAttribute('iB', this.pB); g.instanceCount = 0;
+    this.pA = new THREE.InstancedBufferAttribute(new Float32Array(PLANTS * 4), 4); this.pB = new THREE.InstancedBufferAttribute(new Float32Array(PLANTS * 4), 4); g.setAttribute('iA', this.pA); g.setAttribute('iB', this.pB); g.instanceCount = 0;
     this.plantMat = new THREE.ShaderMaterial({
       uniforms: { ...this.u, tPl: { value: null } }, side: THREE.DoubleSide, alphaToCoverage: true,
       vertexShader: `attribute vec4 iA, iB; uniform float uWT; varying vec2 vUv; varying vec3 vW; varying float vH;
@@ -232,19 +247,26 @@ export class WaterWorld {
     });
     this.plants = this.mesh(g, this.plantMat, -15, L_UNDER); this.floor.add(this.plants);
   }
-  groundY(x, z) {
-    const p = this.bedPos; if (!p) return -1.1;
-    let best = 9, y = -1.1;
-    for (let i = 0; i < p.length; i += 3) { if (p[i + 2] < -8) continue; const d = (p[i] - x) ** 2 + (p[i + 2] - z) ** 2; if (d < best) { best = d; y = p[i + 1]; } }
-    return y;
+  // 地面高度（地图坐标）：在湖底的网格里按格子插值
+  _gy(x, z) {
+    for (const g of this.ground ?? []) {
+      const u = (x - g.x0) / (g.x1 - g.x0), v = (z - g.z0) / (g.z1 - g.z0); if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+      const a = Math.min(g.nx - 1.001, u * (g.nx - 1)), b = Math.min(g.ny - 1.001, v * (g.ny - 1)), i = a | 0, j = b | 0, k = j * g.nx + i, s = a - i, t = b - j;
+      return (g.y[k] * (1 - s) + g.y[k + 1] * s) * (1 - t) + (g.y[k + g.nx] * (1 - s) + g.y[k + g.nx + 1] * s) * t;
+    }
+    return -1.1;
   }
+  groundY(x, z) { return this._gy(x + this.u.uOX.value, z); } // 画面坐标
+  // 水草长满整张地图，芦苇浅滩最密、石洞那边最稀；每个钓位正中间留出大鱼进出的水路
   _placePlants() {
-    const m = this.realm === 'marine', S = m ? [[-1.9, -2.6, .55, 1], [2.3, -3.2, .6, 1], [-2.7, -3.9, .7, 0], [2.9, -4.6, .7, 0]] : [
-      [-1.34, -1.25, .60, 0], [-1.62, -1.7, .78, 3], [-1.05, -2.2, .56, 1], [1.42, -1.35, .52, 2], [1.72, -1.9, .80, 0], [1.26, -2.5, .58, 1], [-2.2, -2.8, .95, 0], [2.4, -3.1, .92, 3], [-.62, -3.4, .62, 2], [.72, -3.7, .70, 0], [-1.7, -4.0, .90, 3],
-      [3.0, -4.3, 1.0, 0], [-3.1, -4.6, 1.0, 0], [1.7, -4.9, .80, 1], [.1, -5.2, .72, 0], [-.9, -5.6, .85, 2]];
-    let s = 5; const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
-    S.forEach(([x, z, k, c], i) => { this.pA.setXYZW(i, x, this.groundY(x, z) - .05 * k - (z < -2.4 ? .30 : .04), z, k); this.pB.setXYZW(i, c, R() * 6.28, (R() - .5) * .3, R() - .5); });
-    this.pA.needsUpdate = this.pB.needsUpdate = true; this.plants.geometry.instanceCount = this.bedPos && this.plantMat.uniforms.tPl.value ? S.length : 0;
+    const m = this.realm === 'marine', ok = this.ground && this.plantMat.uniforms.tPl.value; let s = 11, n = 0; const R = () => (s = (s * 16807) % 2147483647) / 2147483647; if (!ok) { this.plants.geometry.instanceCount = 0; return; }
+    const thick = m ? [.10, .06, .08, .12] : [1, .55, .34, .62], kinds = m ? [1, 1, 0, 0] : [0, 3, 0, 2, 1, 0, 3, 1];
+    for (let k = 0; k < 700 && n < PLANTS; k++) {
+      const x = -8.6 + R() * 17.2, d = R(), z = -1.15 - d * d * 5.4, i = SPOT_X.reduce((b, c, j) => (Math.abs(c - x) < Math.abs(SPOT_X[b] - x) ? j : b), 0), a = R(), c = kinds[(R() * kinds.length) | 0], size = (z < -2.8 ? .72 : .50) + R() * .34, q = R(), w = R(), e = R(); if (a > thick[i] * .5 || (Math.abs(x - SPOT_X[i]) < .62 && z > -3.0)) continue;
+      const t = q < .4 ? 3 : q < .7 ? 2 : 1; // 水草成丛长，不会一棵棵均匀地插着
+      for (let j = 0; j < t && n < PLANTS; j++, n++) { const px = x + (j ? (R() - .5) * .5 : 0), pz = z + (j ? (R() - .5) * .4 : 0), k2 = size * (j ? .62 + R() * .3 : 1); this.pA.setXYZW(n, px, this._gy(px, pz) - .06 * k2, pz, k2); this.pB.setXYZW(n, c, w * 6.28 + j, (e - .5) * .3 + (j ? (R() - .5) * .2 : 0), R() - .5); }
+    }
+    this.pA.needsUpdate = this.pB.needsUpdate = true; this.plants.geometry.instanceCount = n;
   }
 
   // ---------- 水面 ----------
@@ -253,6 +275,7 @@ export class WaterWorld {
     const WAVES = `uniform sampler2D tMid, tFine, tRip; uniform vec4 uRip; uniform float uAmp;
       vec2 dec(vec4 t) { return (t.rg * 2. - 1.) * .6; }
       vec2 waves(vec2 p, float far) {
+        p.x += uOX;
         const mat2 A = mat2(.8, .6, -.6, .8), B = mat2(.36, .93, -.93, .36);
         vec2 s = dec(texture2D(tMid, p / 4. + vec2(.012, .019) * uWT)) * .60;
         s += dec(texture2D(tMid, A * p / 6.7 + vec2(-.014, .010) * uWT)) * A * .55;
@@ -309,6 +332,8 @@ export class WaterWorld {
           vec2 q = min(vUv, 1. - vUv); float ed = smoothstep(0., .10, min(q.x, q.y)); gl_FragColor = vec4(h * mix(.94, 1., ed), v * mix(.90, 1., ed), min(f, 1.) * ed, 1.); }`
     }));
   }
+  // 镜头在大地图里横着走了 dx：水里的一切都往反方向挪，留在原来的地方
+  shift(dx) { for (const p of [this.bub, this.drop, this.puff]) for (let i = 0; i < p.n; i++) p.A[i * 4] -= dx; this.ripC.x -= dx; for (const p of this.imp) p[0] -= dx; }
   ripple(x, z, radius, push, foam = 0) { if (this.imp.length < 60) this.imp.push([x, z, radius, push, foam]); }
   _stepRipple(dt) {
     this.ripAcc = Math.min(this.ripAcc + dt, .05);
@@ -342,7 +367,7 @@ export class WaterWorld {
       fragmentShader: `${WATER_GLSL}${NOISE_GLSL} varying vec2 vUv; varying vec4 vB; varying vec3 vW; void main() { float r = length(vUv), sd = floor(vB.w * .1) * 1.7; float n = fbm2(vUv * 1.9 + sd + uWT * .05), a = smoothstep(1., .15, r + (n - .5) * .95) * fract(vB.w * .1) * 1.0; if (a < .004) discard; vec3 c = vB.rgb; vec3 rd = vW - cameraPosition; float d = length(rd); if (cameraPosition.y < WY) c = waterFog(c, rd / d, d); gl_FragColor = vec4(c, a); }`
     }), 7, [L_UNDER, L_AIR]);
     [this.bub, this.drop, this.puff].forEach((p) => this.scene.add(p.mesh));
-    this.vents = [{ x: -.95, z: -1.0, t: 1, n: 0 }, { x: .82, z: -1.6, t: 3.2, n: 0 }, { x: .18, z: -2.4, t: 5, n: 0 }];
+    this.vents = SPOT_X.flatMap((x, i) => [[-.95, -1.0], [.82, -1.6], [.18, -2.4]].map(([dx, z], j) => ({ x: x + dx, z, t: 1 + j * 2 + i * .7, n: 0 })));
   }
   // 水里的坐标 → 画面里的真实位置：从岸上看时，水下的一切按折射后的视深压浅、整体后移
   at(p) { const g = this.stage.pond, q = this._at ??= V3(0, 0, 0); return q.set(p.x, p.y < WATER_Y ? WATER_Y - (WATER_Y - p.y) * g.scale.y : p.y, p.z + g.position.z); }
@@ -351,7 +376,7 @@ export class WaterWorld {
   puffs(x, y, z, n, o) { for (let i = 0; i < n; i++) { const k = this.puff.add(x + rnd(-1, 1) * o.r, y + rnd(-.5, 1) * o.r, z + rnd(-1, 1) * o.r, o.size * rnd(.7, 1.3), rnd(-1, 1) * (o.v ?? .1), rnd(.2, 1) * (o.up ?? .1), rnd(-1, 1) * (o.v ?? .1), o.life * rnd(.7, 1.2)); this.puff.B.set([...o.color, (i + this.puff.next) * 10], k * 4); this.puffA ??= new Float32Array(this.puff.n); this.puffA[k] = o.alpha; } }
   _stepPools(dt) {
     const { bub, drop, puff } = this, air = this.above;
-    for (const v of this.vents) { v.t -= dt; if (v.t < 0) { if (v.n <= 0) v.n = 3 + (Math.random() * 9 | 0); v.n--; v.t = v.n > 0 ? rnd(.09, .24) : rnd(4, 11); if (!air) this.bub.add(v.x + rnd(-.02, .02), -1.02, v.z, rnd(.009, .034), 0, rnd(.24, .40), 0, 12); } }
+    for (const v of this.vents) { v.t -= dt; if (v.t < 0) { if (v.n <= 0) v.n = 3 + (Math.random() * 9 | 0); v.n--; v.t = v.n > 0 ? rnd(.09, .24) : rnd(4, 11); const x = v.x - this.u.uOX.value; if (!air && Math.abs(x) < 2) this.bub.add(x + rnd(-.02, .02), this._gy(v.x, v.z) + .03, v.z, rnd(.009, .034), 0, rnd(.24, .40), 0, 12); } }
     for (let i = 0; i < bub.n; i++) {
       const k = i * 6, a = i * 4, s = bub.s; if (s[k + 3] <= 0) { bub.A[a + 3] = 0; continue; }
       s[k + 3] -= dt; const q = s[k + 5], z = bub.A[a + 3], w = 5 + q * 5; s[k] *= 1 - dt * 1.6; s[k + 2] *= 1 - dt * 1.6;
@@ -404,7 +429,7 @@ export class WaterWorld {
     g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aQ', new THREE.BufferAttribute(q, 2));
     this.snow = this.mesh(g, new THREE.ShaderMaterial({
       uniforms: { ...this.u, uPx: { value: 960 }, uFoc: { value: 2.9 } }, ...GLOW,
-      vertexShader: `attribute vec2 aQ; uniform float uWT, uPx, uFoc; varying float vA; varying vec2 vQ; void main() { vec3 p = position; float t = uWT * (.012 + .02 * aQ.x); p.y = mod(p.y - t + 1.5, 3.4) - 1.5; p.x += sin(uWT * .21 + aQ.y * 40.) * .09; p.z += cos(uWT * .17 + aQ.x * 50.) * .07; vec4 v = viewMatrix * vec4(p, 1.); float d = -v.z, base = mix(.0028, .0085, aQ.y * aQ.y) / d, coc = abs(1. / d - 1. / uFoc) * .030, s = base + coc; vA = d < .12 ? 0. : min(1., base * base / (s * s) * 2.2) * exp(-d * .24) * (.35 + .65 * aQ.x); vQ = aQ; gl_PointSize = max(1.5, s * uPx * 1.3); gl_Position = projectionMatrix * v; }`,
+      vertexShader: `attribute vec2 aQ; uniform float uWT, uOX, uPx, uFoc; varying float vA; varying vec2 vQ; void main() { vec3 p = position; float t = uWT * (.012 + .02 * aQ.x); p.y = mod(p.y - t + 1.5, 3.4) - 1.5; p.x = mod(p.x - uOX + 2.6, 5.2) - 2.6; p.x += sin(uWT * .21 + aQ.y * 40.) * .09; p.z += cos(uWT * .17 + aQ.x * 50.) * .07; vec4 v = viewMatrix * vec4(p, 1.); float d = -v.z, base = mix(.0028, .0085, aQ.y * aQ.y) / d, coc = abs(1. / d - 1. / uFoc) * .030, s = base + coc; vA = d < .12 ? 0. : min(1., base * base / (s * s) * 2.2) * exp(-d * .24) * (.35 + .65 * aQ.x); vQ = aQ; gl_PointSize = max(1.5, s * uPx * 1.3); gl_Position = projectionMatrix * v; }`,
       fragmentShader: `uniform vec3 uShal; varying float vA; varying vec2 vQ; void main() { vec2 p = gl_PointCoord * 2. - 1.; float r = length(p); if (r > 1.) discard; gl_FragColor = vec4((uShal * 1.6 + vec3(.10, .11, .08)) * vA * smoothstep(1., .55, r), 1.); }`
     }), 5, L_UNDER);
     this.snow = Object.assign(new THREE.Points(g, this.snow.material), { renderOrder: 5, frustumCulled: false });
@@ -420,10 +445,11 @@ export class WaterWorld {
         this.patched.add(m); m.fog = false; if (m.alphaTest > 0) m.alphaToCoverage = true; // 鱼鳍、尾巴的镂空边缘也做抗锯齿
         const before = m.onBeforeCompile, key = m.customProgramCacheKey?.() ?? '';
         m.onBeforeCompile = (sh, r) => {
-          before?.call(m, sh, r); Object.assign(sh.uniforms, this.u, this.wet);
+          before?.call(m, sh, r); Object.assign(sh.uniforms, this.u, this.wet); const fish = key === FISH_KEY; if (fish) sh.fragmentShader = fishSkin(sh.fragmentShader); // 鳞片、鳍、眼睛
           sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWw;').replace('#include <project_vertex>', '#include <project_vertex>\n{ vec4 ww = vec4(transformed, 1.);\n#ifdef USE_INSTANCING\nww = instanceMatrix * ww;\n#endif\nvWw = (modelMatrix * ww).xyz; }');
           sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWw; uniform vec3 uSunA; uniform float uWetK;\n${WATER_GLSL}`)
             .replace('#include <opaque_fragment>', `{ vec3 nW = inverseTransformDirection(normal, viewMatrix), vV = normalize(vWw - cameraPosition);
+              ${fish ? FISH_LIGHT : ''}
               if (vWw.y < WY) { float upK = smoothstep(-.30, .75, nW.y); outgoingLight += (reflectedLight.directDiffuse * 1.25 + reflectedLight.directSpecular) * (caustic(vWw) - 1.) * upK * uCaus.w; }
               else { vec3 rr = reflect(vV, nW); float nv = max(dot(-vV, nW), 0.), fr = .022 + .85 * pow(1. - nv, 4.), lum = dot(diffuseColor.rgb, vec3(.33)); vec3 sk = mix(vec3(.05, .08, .06), vec3(.50, .62, .78), smoothstep(-.12, .55, rr.y));
                 outgoingLight += (sk * fr + vec3(6., 4.7, 3.2) * (pow(max(dot(rr, uSunA), 0.), 120.) * .55 + pow(max(dot(rr, normalize(vec3(.55, .62, .56))), 0.), 70.) * .22)) * uWetK * (.45 + lum * 1.5); } }
@@ -444,16 +470,10 @@ export class WaterWorld {
     const up = c.position.y > WATER_Y;
     if (up !== this.above) { this.above = up; this.lens = this.cut ? .7 : 1; this.lensV = this.cut ? 2.4 : up ? 1.9 : 1.5; this._medium(up); if (up) this._clearRipple(this.focusX ?? 0, .5); else this.bubbles({ x: c.position.x, y: WATER_Y - .5, z: c.position.z - 1.3 }, 26, .55, .022); }
     this.lens = Math.max(0, this.lens - rawDt * this.lensV); // 硬切时水膜一抹而过，不挡住鱼
-    this.bed.material.uniforms.uBlur.value += (blur - this.bed.material.uniforms.uBlur.value) * Math.min(1, dt * 3);
-    // 湖底跟着镜头挪一部分：保留前后层次，又不会露出照片拍不到的地方
-    const fv = up && this.fullView;
-    const q = this.pov; // 鱼的第一人称：湖底不再跟着镜头往后退，往前冲才有速度；左右对准镜头、放宽一点，不露边
-    this.floor.position.set(c.position.x * (.55 + .37 * q), Math.min(1.75, Math.max(-.2, (c.position.y - .02) * (.75 - .2 * q))), (c.position.z - 3.35) * .62 * (1 - q) - 1.55 * q); this.floor.scale.x = 1 + .15 * q;
-    { // 镜头左右转的时候，湖底绕着镜头跟着转一大半，画面边上不会露出没拍到的地方
-      const d = c.getWorldDirection(this._fd ??= V3(0, 0, 0)), th = fv ? 0 : Math.atan2(-d.x, -d.z) * .74, F = this.floor, x = F.position.x - c.position.x, z = F.position.z - c.position.z, k = Math.cos(th), s = Math.sin(th);
-      F.rotation.y = th; F.position.x = c.position.x + x * k + z * s; F.position.z = c.position.z - x * s + z * k;
-    }
-    this.apron.visible = Boolean(fv || q) && this.bed.visible; // 鱼的第一人称往下看，也要接上近处的湖底
+    this.bedMat.uniforms.uBlur.value += (blur - this.bedMat.uniforms.uBlur.value) * Math.min(1, dt * 3);
+    // 大地图是真的一整片，镜头在里面走，它不动；只有升到水面上往下看时，湖底才抬高一些（水把深度压浅了）
+    const lift = THREE.MathUtils.smoothstep(c.position.y, WATER_Y - .5, WATER_Y + .15); u.uOX.value = this.stage.ox;
+    this.floor.position.set(-this.stage.ox, lift * Math.min(1.75, Math.max(-.2, (c.position.y - .02) * .75)), lift * (c.position.z - 3.35) * .62);
     for (const s of this.sp) { if (s.t < 0) continue; s.t += dt * 50; s.u.uF.value = s.t; const on = s.t < 39; s.a.visible = s.b.visible = on && Boolean(s.u.tS.value); if (!on) s.t = -1; }
     this._stepPools(dt);
     if (up) this._stepRipple(dt);

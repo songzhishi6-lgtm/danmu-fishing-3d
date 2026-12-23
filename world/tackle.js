@@ -1,8 +1,8 @@
 // 钓具与饵料：J 形钩、铅坠、面团、蚯蚓的湿润质感、鱼线、浮漂、打窝饵料
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { WATER_Y, WATER_GLSL } from './glsl.js?v=29';
-import { L_UNDER, L_AIR, L_MIRROR } from './water-world.js?v=29';
+import { WATER_Y, WATER_GLSL } from './glsl.js?v=30';
+import { L_UNDER, L_AIR, L_MIRROR } from './water-world.js?v=30';
 
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -88,8 +88,9 @@ export class Tackle {
   }
 
   crumb(x, y, z, n, o = {}) { for (let i = 0; i < n; i++) { const k = this.cNext * 10; this.cNext = (this.cNext + 1) % this.CN; const r = o.r ?? .05; this.cs.set([x + rnd(-r, r), y + rnd(-r, r), z + rnd(-r, r), rnd(-1, 1) * (o.v ?? .12), (o.vy ?? 0) + rnd(-.4, 1) * (o.v ?? .12), rnd(-1, 1) * (o.v ?? .12), .0022 + Math.pow(Math.random(), 3) * .0085, rnd(0, 6), rnd(5, 9), Math.random()], k); } }
+  shift(dx) { for (let i = 0; i < this.CN; i++) this.cs[i * 10] -= dx; for (const b of this.balls) { b.m.position.x -= dx; if (b.on) b.to.x -= dx; } }
   // 从水面落下一团饵：big = 打窝大饵团；到钩位散开成一片窝料
-  throwBall(hook, big = true, onLand) { const b = this.balls.find((v) => !v.on); if (!b) { onLand?.(); return null; } const h = hook.basePos; b.on = true; b.t = 0; b.big = big; b.to = V3(h.x + rnd(-.04, .04), h.y + .16, h.z - .05); b.m.position.set(h.x + rnd(-.10, .10), this.world.stage.topY(h.z), h.z - .08); b.m.scale.setScalar(big ? .050 : .026); b.m.visible = true; b.vy = -1.5; b.land = onLand; this.world.bubbles(b.m.position, big ? 12 : 5, .06, .016); this.world.ripple(b.m.position.x, this.world.at(b.m.position).z, .05, .012, .14); return b; }
+  throwBall(hook, big = true, onLand) { const b = this.balls.find((v) => !v.on); if (!b) { onLand?.(); return null; } const h = this.world.stage.near(hook); b.on = true; b.t = 0; b.big = big; b.to = V3(h.x + rnd(-.04, .04), h.y + .16, h.z - .05); b.m.position.set(h.x + rnd(-.10, .10), this.world.stage.topY(h.z), h.z - .08); b.m.scale.setScalar(big ? .050 : .026); b.m.visible = true; b.vy = -1.5; b.land = onLand; this.world.bubbles(b.m.position, big ? 12 : 5, .06, .016); this.world.ripple(b.m.position.x, this.world.at(b.m.position).z, .05, .012, .14); return b; }
 
   update(dt, time) {
     for (const b of this.balls) {
