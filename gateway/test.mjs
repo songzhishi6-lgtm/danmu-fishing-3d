@@ -114,7 +114,7 @@ test('整条链路：上游 → 网关 → 画面', async (t) => {
 });
 
 // ---------- 鱼对钓鱼佬的规则（../match.js） ----------
-const { Match } = await import(`data:text/javascript;base64,${readFileSync(path.join(DIR, '..', 'match.js')).toString('base64')}`);
+const { Match, steerOf } = await import(`data:text/javascript;base64,${readFileSync(path.join(DIR, '..', 'match.js')).toString('base64')}`);
 // 打一场：a、f = 两队各有几个人在喊，每人大约 2.2 秒喊一声。返回赢家和用时
 function duelOnce(a, f, score = [0, 0]) {
   const m = new Match(); [m.a, m.f] = score; m.open(); m.start(); let t = 0; const dt = 1 / 30;
@@ -130,6 +130,12 @@ test('对决规则：听得懂两队的口令，聊天不会误伤', () => {
   assert.equal(side('鱼'), 'f队'); assert.equal(side('我要当鱼'), 'f队'); assert.equal(side('钓手'), 'a队'); assert.equal(side('我是钓鱼佬'), 'a队');
   for (const t of ['拉面真好吃', '跑步去了', '草鱼', '锦鲤', '这鱼真大', '3', '主播晚上好', '蚯蚓怎么卖']) assert.equal(side(t), '', t);
   m.join('x', 'f'); assert.equal(side('加油'), 'f'); // 站了队的人喊加油，帮自己那队
+});
+test('指挥鱼：方向口令听得懂，聊天不会让鱼乱跑', () => {
+  const way = (t) => steerOf(t)?.steps.map((s) => s.join(',')).join(' ') ?? '';
+  for (const [t, w] of [['左', '-1,0,0'], ['右', '1,0,0'], ['上', '0,1,0'], ['下', '0,-1,0'], ['前', '0,0,1'], ['后', '0,0,-1'], ['左左', '-1,0,0 -1,0,0'], ['左上', '-1,1,0'], ['左右', '-1,0,0 1,0,0'], ['往左游', '-1,0,0'], ['向右', '1,0,0'], ['上浮', '0,1,0'], ['下潜', '0,-1,0'], ['前进', '0,0,1'], ['后退', '0,0,-1'], ['←', '-1,0,0'], ['➡️', '1,0,0'], ['w', '0,1,0'], ['右！', '1,0,0']]) assert.equal(way(t), w, t);
+  assert.equal(steerOf('左上').word, '往左上'); assert.equal(steerOf('左'.repeat(9)).steps.length, 4);
+  for (const t of ['', '上海的朋友', '左边那条好大', '后来呢', '前来报到', '上啊', '下次再来', '下班了', '右手', '前面那条', '上钩了', '下雨了', '后悔', '1', '拉', '冲', '喂', '上'.repeat(60)]) assert.equal(steerOf(t), null, t);
 });
 test('对决规则：没人玩也有来有回，一个人能左右胜负，人数相当时五五开', () => {
   const none = rate(0, 0), one = rate(1, 0), even = rate(20, 20);
@@ -184,6 +190,25 @@ test('养鱼：存得回来；坏存档跳过；人再多也有上限', () => {
   const [c, b] = clock(); b.meet(V('a')); b.feed('a'); const k = new FishBook({ now: () => c.t }); assert.equal(k.load(JSON.parse(JSON.stringify(b.save()))), 1); assert.deepEqual(k.get('a'), b.get('a'));
   for (const bad of [null, {}, { v: 2, all: [] }, { v: 1, all: 'x' }, { v: 1, all: [null, [], [5], ['', 1], ['q', null, 'x', 'y', 0, null, -3, 'z', 1e99]] }]) { const z = new FishBook({ now: () => c.t }); z.load(bad); for (const p of z.all.values()) assert.ok(p.w >= 0.5 && p.w <= 999 && p.seen <= c.t + 60e3); }
   const big = new FishBook({ max: 500, now: () => c.t }); big.meet(V('老朋友')); big.get('老朋友').total = 60; for (let i = 0; i < 3000; i++) { c.t += 1000; big.meet(V(`k${i}`)); } assert.ok(big.size <= 500); assert.ok(big.get('老朋友'), '喂得多的多留几天');
+});
+test('主播代发：按昵称认人，算人数、会存盘；本人接通后认回去，重名不认', () => {
+  const h = (n) => ({ key: `hand-${n}`, name: n }), real = (id, n) => ({ key: id, name: n }), [c, b] = clock();
+  b.meet(h('阿梅')); b.feed('hand-阿梅'); assert.equal(b.days.at(-1).talk, 1); assert.equal(b.save().all.length, 1); const w = b.get('hand-阿梅').w;
+  assert.equal(b.meet(real('o9', '阿梅')).kind, 'new', '刚代发过的先不动'); assert.ok(b.get('hand-阿梅')); b.all.delete('o9'); c.t += 24 * H;
+  const m = b.meet(real('o1', '阿梅')); assert.equal(m.kind, 'back'); assert.ok(m.p.w >= w); assert.equal(m.p.streak, 2); assert.equal(b.get('hand-阿梅'), null); assert.equal(b.get('o1').key, 'o1'); assert.equal(b.meet(real('o2', '阿梅')).kind, 'new', '只认一次');
+  b.meet({ key: 'hand-长名字一二三四五甲', name: '长名字一二三四五' }); b.meet({ key: 'hand-长名字一二三四五乙', name: '长名字一二三四五' }); b.meet(h('钓友')); c.t += H;
+  assert.equal(b.meet(real('o3', '长名字一二三四五')).kind, 'new'); assert.equal(b.meet(real('o4', '钓友')).kind, 'new'); b.meet(h('小周')); c.t += H; assert.equal(b.meet(real('sim-小周', '小周')).kind, 'new', '模拟观众不能认走真人的鱼'); assert.ok(b.get('hand-小周'));
+});
+test('主播代发的接口：昵称洗干净、编号固定、只收评论和礼物、只认本机', async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'hand-')), file = path.join(dir, 'b.json'), gw = await boot(9315, [], { FISH_BOOK: file }); t.after(() => { gw.kill(); rmSync(dir, { recursive: true, force: true }); });
+  const json = { 'Content-Type': 'application/json' }, post = (o, headers = json) => req(9315, 'POST', '/relay', { headers, body: JSON.stringify(o) }), got = [], ws = new WebSocket('ws://127.0.0.1:9315/douyin'); ws.onmessage = (e) => got.push(JSON.parse(e.data)); await new Promise((r) => { ws.onopen = r; });
+  assert.deepEqual(JSON.parse((await req(9315, 'GET', '/hands')).body), []);
+  assert.deepEqual(JSON.parse((await post({ type: 'comment', nickname: ' @阿  梅：', uid: 'o1', content: '喂' })).body), { accepted: 1, clients: 1 }); await post({ type: 'gift', nickname: '阿 梅', giftName: '棒棒糖', count: 1 });
+  for (const bad of [{ type: 'comment', nickname: ' @ ', content: '喂' }, { type: 'comment', nickname: '甲', content: ' ' }, { type: 'enter', nickname: '甲' }, { type: 'stats', online: 9 }, {}]) assert.equal((await post(bad)).status, 400);
+  assert.equal((await post({ type: 'comment', nickname: '甲', content: '喂' }, { 'Content-Type': 'text/plain' })).status, 415); assert.equal((await post({ type: 'comment', nickname: '甲', content: '喂' }, { ...json, origin: 'https://evil.example' })).status, 403);
+  await sleep(120); ws.close(); const E = got.filter((e) => e.type !== 'hello'); assert.deepEqual(E.map((e) => [e.type, e.uid, e.nickname]), [['comment', 'hand-阿 梅', '阿 梅'], ['gift', 'hand-阿 梅', '阿 梅']]);
+  const row = (k, seen) => [k, k, 2.1, '', '', '2026-06-10', 2, 1, seen, 1, 1, 1, 2, 1]; await req(9315, 'PUT', '/book', { headers: json, body: JSON.stringify({ v: 1, at: 1, days: [], all: [row('hand-甲', 5), row('o1', 9), row('hand-乙', 8)] }) });
+  assert.deepEqual(JSON.parse((await req(9315, 'GET', '/hands')).body).map((x) => [x.name, x.w, x.streak]), [['乙', 2.1, 2], ['甲', 2.1, 2]]);
 });
 test('养鱼簿存盘：读写、备份、坏文件、只认自己人', async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'book-')), file = path.join(dir, 'b.json'), gw = await boot(9314, [], { FISH_BOOK: file }); t.after(() => { gw.kill(); rmSync(dir, { recursive: true, force: true }); });

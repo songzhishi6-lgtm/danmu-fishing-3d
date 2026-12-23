@@ -18,6 +18,7 @@ export const jin = (w) => (w < 100 ? w.toFixed(1) : String(Math.round(w)));
 
 const MIN = 60000, HOUR = 60 * MIN, VISIT = 30 * MIN; // 隔半小时以上再说话，算又来了一次
 const SIM = /^sim-/; // 控制面板里的模拟观众：只用来彩排，不进记录、不算人数
+const HAND = /^hand-/; // 弹幕没接通时，主播在控制面板里替真实观众发的：按昵称认人，照常存盘、算人数
 const dayOf = (t) => new Date(t).toLocaleDateString('sv');
 const hash = (s) => { let h = 7; for (const c of String(s)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; };
 const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
@@ -34,7 +35,7 @@ export class FishBook {
 
   // 观众开口了。返回 { p, kind }：'new' 第一次来，'back' 隔了一阵又来，'' 一直在
   meet({ key, name }) {
-    const t = this.now(); let p = this.all.get(key);
+    const t = this.now(); let p = this.all.get(key) ?? this._claim(key, name);
     if (!p) {
       p = { key, name, w: 0.5, sp: '', sea: '', day: dayOf(t), streak: 1, born: t, seen: t, from: t, ate: 0, feeds: 0, total: 0, grew: 0 };
       this.all.set(key, p); this._count('fresh', 1, key); this._count('talk', 1, key); this._touch(); if (this.all.size > this.max) this._trim(); return { p, kind: 'new' };
@@ -47,6 +48,13 @@ export class FishBook {
     }
     if (d !== p.day) { p.streak = dayOf(new Date(`${d}T12:00:00`).getTime() - 24 * HOUR) === p.day ? p.streak + 1 : 1; p.day = d; p.feeds = 0; p.grew = 0; out.day = true; this._count('talk', 1, key); }
     p.seen = Math.max(p.seen, t); this._touch(out.grew > 0); return out;
+  }
+
+  // 接通弹幕以后，本人第一次带着平台编号来：按昵称把主播代发时养的鱼认回去。有重名的不认，免得给错人；刚代发过的先不动，画面还在用
+  _claim(key, name) {
+    if (HAND.test(key) || SIM.test(key) || !name || name === '钓友') return null;
+    const L = [...this.all.values()].filter((p) => p.name === name && HAND.test(p.key)), p = L[0]; if (L.length !== 1 || this.now() - p.seen < 10 * MIN) return null;
+    this.all.delete(p.key); p.key = key; this.all.set(key, p); this._touch(true); return p;
   }
 
   // 这位观众的鱼是什么种：淡水、海水各记一种

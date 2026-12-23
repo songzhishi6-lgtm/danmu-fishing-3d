@@ -4,8 +4,8 @@
  * 这里只管鱼怎么动、镜头放哪、气氛多紧；谁占上风由 match.js 按观众的口令算，画面上的字由 duel-hud.js 负责。
  */
 import * as THREE from 'three';
-import { WATER_Y } from './world/glsl.js?v=32';
-import { Rod } from './world/rod.js?v=32';
+import { WATER_Y } from './world/glsl.js?v=34';
+import { Rod } from './world/rod.js?v=34';
 
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -307,15 +307,16 @@ export class Duel {
     if (!this.above) this.stage.world.bubbles(this.f.pos, 7, 0.10 + this.f.actor.length * 0.1, 0.015);
   }
   // 鱼主人喊「冲」、钓位上的人喊「拉」：鱼马上有反应
-  burst() { if (this.phase !== 'fight' || this.shot === 'fish' || this.stage.time - (this.pushAt ?? -9) < 1.1) return; this.pushAt = this.stage.time; this.mode = 'run'; this.dir = this.f.pos.x > this.C.x ? -1 : 1; this.mt = 1.1; this.spd = 2.0; this.trauma = Math.max(this.trauma, 0.35); this.stage.world.bubbles(this.f.pos, 10, 0.16, 0.017); }
-  pump() { if (this.phase !== 'fight' || this.shot === 'fish' || this.stage.time - (this.pushAt ?? -9) < 1.1) return; this.pushAt = this.stage.time; this.mode = 'haul'; this.mt = 0.9; this.trauma = Math.max(this.trauma, 0.35); this.sfx?.creak(0.9); }
+  // way = [左右, 上下, 前后]：主人指了方向，就真往那边窜；鱼的第一人称里，鱼头跟着转过去
+  burst(way = null) { if (this.phase !== 'fight' || (this.shot === 'fish' && !way) || this.stage.time - (this.pushAt ?? -9) < 1.1) return; this.pushAt = this.stage.time; if (way) { this.veer = { x: way[0], y: way[1], z: way[2], t: 1.25 }; if (this.shot === 'fish') { this.trauma = Math.max(this.trauma, 0.3); this.sfx?.swish?.(0.8, way[0] * 0.4); return; } } this.mode = 'run'; this.dir = way?.[0] || (this.f.pos.x > this.C.x ? -1 : 1); this.mt = 1.1; this.spd = 2.0; this.trauma = Math.max(this.trauma, 0.35); this.stage.world.bubbles(this.f.pos, 10, 0.16, 0.017); }
+  pump(way = null) { if (this.phase !== 'fight' || this.shot === 'fish' || this.stage.time - (this.pushAt ?? -9) < 1.1) return; this.pushAt = this.stage.time; this.mode = 'haul'; if (way?.[0]) this.dir = -way[0]; /* 往左带竿：线从左边拉，鱼头被扯向左边 */ this.mt = 0.9; this.trauma = Math.max(this.trauma, 0.35); this.sfx?.creak(0.9); }
 
   _struggle(dt, trend) {
     const S = this.stage, f = this.f, a = f.actor, b = this.h.basePos, L = a.length, p = this.show, up = clamp((p - 0.5) * 2, 0, 1), dn = clamp((0.5 - p) * 2, 0, 1), { v, C } = this;
     // 钓手占上风：鱼被拽向水面；鱼占上风：钻向沉木
     C.x = damp(C.x, b.x * 0.3, 1.2, dt); C.y = damp(C.y, lerp(lerp(-0.05, -0.62, dn), 1.20, up), 2, dt); C.z = damp(C.z, lerp(lerp(0.06, -0.78, dn), 0.38, up), 2, dt);
-    this.turned = false; this.mt -= dt;
-    if (this.mode !== 'dive' && (this.mt <= 0 || (this.mode === 'run' && (f.pos.x - C.x) * this.dir > 0.40))) this._move(trend);
+    this.turned = false; this.mt -= dt; const q = this.veer; if (q && (q.t -= dt) <= 0) this.veer = null; const vk = q ? step(q.t, 0, 0.35) : 0;
+    if (this.mode !== 'dive' && (this.mt <= 0 || (this.mode === 'run' && (f.pos.x - C.x) * this.dir > (q ? 0.62 : 0.40)))) this._move(trend);
     const w = this._w; let yaw = f.yaw, pitch = 0, k = 7, T = 0.8, beat = 0;
     if (this.mode === 'run') { const s = Math.min(this.spd, 0.7 + L * 2.2); w.set(this.dir * s, (C.y - f.pos.y) * 2.2, (C.z - f.pos.z) * 1.6 + 0.25 * s * Math.sin(this.t * 1.7) - dn * 0.3 * s); a.setMotion('power'); beat = s * 1.5; yaw = Math.atan2(v.x, v.z); pitch = clamp(-v.y / Math.max(0.4, Math.hypot(v.x, v.z)), -0.7, 0.7) + dn * 0.34 - up * 0.18; T = 0.74 + 0.12 * Math.sin(this.t * 9); }
     else if (this.mode === 'shake') { w.set((C.x - f.pos.x) * 0.9, (C.y - f.pos.y) * 2 + 0.25, (C.z - f.pos.z) * 1.4 + 0.12); a.setMotion('hooked'); yaw = this.dir * 1.25 + 0.3 * Math.sin(this.t * 7.5); pitch = -0.18 - up * 0.45; k = 5; T = 0.98; }
@@ -326,6 +327,7 @@ export class Duel {
       w.set(Math.sin(this.t * 1.9) * 0.30 - (f.pos.x + 0.04) * 1.3, (Math.max(C.y, -0.42) + (held ? 0.12 : 0) - f.pos.y) * 1.6, clamp((tz - f.pos.z) * 2.6, -0.85, 0.62)); a.setMotion('power'); beat = held ? 0.9 : 2.1; // 甩头用整条鱼转来做：镜头跟着晃，鱼头一直在画面里
       yaw = Math.PI - clamp(v.x * 1.1, -0.5, 0.5) + (held ? 0.15 * Math.sin(this.t * 8) : 0); pitch = held ? -0.40 : 0.06 + dn * 0.12 + 0.08 * Math.sin(this.t * 2.3); T = held ? 1 : 0.86;
     }
+    if (vk > 0) { const dive = this.mode === 'dive'; if (dive) w.x += q.x * vk * clamp(1.5 - f.pos.x * Math.sign(q.x) / 0.26, 0, 1); /* 别把镜头带进两边的枯木里 */ w.y += q.y * (dive ? 0.55 : 0.95) * vk; if (!dive) w.z += q.z * 0.8 * vk; } // 主人指的方向
     v.lerp(w, 1 - Math.exp(-6 * dt)); f.pos.addScaledVector(v, dt); f.pos.y = Math.max(f.pos.y, -0.80);
     const was = f.yaw; f.yaw = wrap(f.yaw + wrap(yaw - f.yaw) * (1 - Math.exp(-k * dt))); const rate = wrap(f.yaw - was) / Math.max(dt, 1e-4); f.pitch = damp(f.pitch, pitch, 5, dt); f.bank = damp(f.bank, clamp(-rate * 0.07, -0.45, 0.45), 6, dt);
     a.drive = { speed: beat, turnRate: clamp(rate, -5, 5) }; a.update(dt); if (this.mode !== 'run') this._mouth(a, 0.35 + 0.25 * Math.sin(this.t * 6)); this._put(f);

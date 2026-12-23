@@ -12,6 +12,22 @@ const CHEER = /^(?:加油|必胜|顶|干|上啊)/;
 const TEAM_A = /^(?:我?[要选帮当站加入支持是做]{0,3})?(?:钓手|钓鱼佬|钓鱼人)队?$/;
 const TEAM_F = /^(?:我?[要选帮当站加入支持是做]{0,3})?(?:鱼队|鱼|小鱼|大鱼)$/;
 
+// 指挥自己的鱼往哪边游：「左」「往上游」「左左」「左上」「后退」「↑」都听得懂。只认整句都在说方向的，「上车」「下单」「后来」不算
+// 前 = 朝镜头游过来，后 = 往深处退。返回 { steps: [[x, y, z]…]（最多四步，连着说几个就走远一点）, word: 往哪边 }，不是方向就返回 null
+const WAY = { 左: [-1, 0, 0], 右: [1, 0, 0], 上: [0, 1, 0], 下: [0, -1, 0], 前: [0, 0, 1], 后: [0, 0, -1], '←': [-1, 0, 0], '→': [1, 0, 0], '↑': [0, 1, 0], '↓': [0, -1, 0] };
+const STEER = /^(?:我的?鱼|小?鱼儿?|你|再|快|赶紧){0,2}(?:往|向|朝|去|到|靠)?([左右上下前后←→↑↓]{1,20})(?:边|面|方|侧|角)?(?:一?点儿?|一些)?(?:游|走|转|冲|靠|飞|移|动|拐|进|退|浮|潜|升|沉){0,2}(?:过?[来去])?(?:弯)?(?:一?点儿?|一些|一下)?[了吧呀啊呗!~。.…\s]*$/;
+const ALIAS = [[/上浮|浮上[来去]|上升|升上[来去]/g, '上'], [/下潜|潜下去|下沉|沉下去/g, '下'], [/前进/g, '前'], [/后退|退后|往后退/g, '后'], [/[⬅👈]/gu, '←'], [/[➡👉]/gu, '→'], [/[⬆👆]/gu, '↑'], [/[⬇👇]/gu, '↓'], [/\ufe0f|[\u{1f3fb}-\u{1f3ff}]|[,，、\s]+/gu, '']];
+export function steerOf(text) {
+  let t = String(text).normalize('NFKC').trim(); if (!t || t.length > 24 || /^(?:[后前]来|上+啊)/.test(t)) return null;
+  if (/^[wasd]{1,8}$/i.test(t)) t = t.toLowerCase().replace(/./g, (c) => ({ w: '上', a: '左', s: '下', d: '右' })[c]); for (const [r, w] of ALIAS) t = t.replace(r, w);
+  const m = t.match(STEER); if (!m) return null; const steps = [];
+  for (const c of m[1]) { // 「左左」走两步，「左上」斜着走一步，「左右」先左后右
+    const w = WAY[c], s = steps.at(-1), i = w.findIndex(Boolean);
+    if (s && !s[i]) s[i] = w[i]; else if (steps.length < 4) steps.push([...w]);
+  }
+  const [x, y, z] = steps[0]; return { steps, word: `往${x < 0 ? '左' : x > 0 ? '右' : ''}${y > 0 ? '上' : y < 0 ? '下' : ''}${z > 0 ? '前' : z < 0 ? '后' : ''}` };
+}
+
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
 const cap = (map, n) => { while (map.size > n) map.delete(map.keys().next().value); };

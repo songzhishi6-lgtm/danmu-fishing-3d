@@ -1,13 +1,13 @@
-import { FishStage, BAIT_CONFIG, SPOT_DEFS, PHONE } from './fish-stage.js?v=32';
-import { SoundFX } from './sound-fx.js?v=32';
-import { DouyinBridge } from './douyin-bridge.js?v=32';
-import { ViewerFish } from './viewer-fish.js?v=32';
-import { FishBook, FIGHT, titleOf, jin } from './fish-book.js?v=32';
-import { Match } from './match.js?v=32';
-import { Duel } from './duel.js?v=32';
-import { Social } from './fish-social.js?v=32';
-import { DuelHud, BOT, slowWorms } from './duel-hud.js?v=32';
-import { screenName } from './gateway/live-events.js?v=32';
+import { FishStage, BAIT_CONFIG, SPOT_DEFS, PHONE } from './fish-stage.js?v=34';
+import { SoundFX } from './sound-fx.js?v=34';
+import { DouyinBridge } from './douyin-bridge.js?v=34';
+import { ViewerFish } from './viewer-fish.js?v=34';
+import { FishBook, FIGHT, titleOf, jin } from './fish-book.js?v=34';
+import { Match, steerOf } from './match.js?v=34';
+import { Duel } from './duel.js?v=34';
+import { Social } from './fish-social.js?v=34';
+import { DuelHud, BOT, slowWorms } from './duel-hud.js?v=34';
+import { screenName } from './gateway/live-events.js?v=34';
 
 // 正式开播：live.html?live=1&ws=ws://127.0.0.1:9001/douyin&win=5
 // 关闭一切模拟数据，自动进入纯净画面并连接网关；boss = 每隔几分钟来一条全场一起拉的巨物（0 = 不要）
@@ -24,7 +24,7 @@ const PRODUCTS = [
   { id: 3, title: '纯牛粪高有机质蚯蚓粪', price: '29.9' }
 ];
 const MOCK_USERS = ['野钓老王', '贵州阿强', '江南夜钓人', '爱养花的李姐', '杭州阿明', '阳台种菜叔', '不挂底不回家', '海钓小周'];
-const MOCK_LINES = ['喂', '喂', '喂', '喂蚯蚓', '我的鱼', '这水也太真了', '锦鲤', '鱼', '我那条鱼呢', '转圈', '哈哈哈那条好肥', '草鱼', '刚进来，这是游戏吗', '好解压', '鲫鱼', '咬', '这光影绝了'];
+const MOCK_LINES = ['左', '右', '往上游', '前', '下', '喂', '喂', '喂', '喂蚯蚓', '我的鱼', '这水也太真了', '锦鲤', '鱼', '我那条鱼呢', '转圈', '哈哈哈那条好肥', '草鱼', '刚进来，这是游戏吗', '好解压', '鲫鱼', '咬', '这光影绝了'];
 const MOCK_CALLS = ['拉', '拉拉拉', '冲', '冲啊', '稳住', '快跑', '拉', '冲'];
 
 const $ = (id) => document.getElementById(id);
@@ -583,8 +583,8 @@ function placeOf(text) {
   return PLACES.findIndex((r) => r.test(m[1]));
 }
 const HINTS = {
-  freshwater: ['发「喂」，在水里养一条自己的鱼', '发 1~4，坐上钓位当钓手', '发「喂」，喂它红蚯蚓就长大', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「我的鱼」，看它几斤、排第几', '发「锦鲤」「草鱼」，换成那种鱼', '发「喂」，在水里养一条自己的鱼', '长到 3 斤发「咬」，下一个上场就是你', '鱼会一直留着，下次来接着养', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到石洞那边'],
-  marine: ['发「喂」，在水里养一条自己的鱼', '发 1~4，坐上钓位当钓手', '发「喂」，喂它红蚯蚓就长大', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「我的鱼」，看它几斤、排第几', '发「真鲷」「金枪鱼」，换成那种鱼', '发「喂」，在水里养一条自己的鱼', '长到 3 斤发「咬」，下一个上场就是你', '鱼会一直留着，下次来接着养', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到沉船那边']
+  freshwater: ['发「喂」，在水里养一条自己的鱼', '发 1~4，坐上钓位当钓手', '发「左」「右」「上」「下」，指挥自己的鱼', '发「喂」，喂它红蚯蚓就长大', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「我的鱼」，看它几斤、排第几', '发「锦鲤」「草鱼」，换成那种鱼', '发「喂」，在水里养一条自己的鱼', '长到 3 斤发「咬」，下一个上场就是你', '鱼会一直留着，下次来接着养', '发「前」，鱼游到镜头前；发「后」，游回深处', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到石洞那边'],
+  marine: ['发「喂」，在水里养一条自己的鱼', '发 1~4，坐上钓位当钓手', '发「左」「右」「上」「下」，指挥自己的鱼', '发「喂」，喂它红蚯蚓就长大', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「我的鱼」，看它几斤、排第几', '发「真鲷」「金枪鱼」，换成那种鱼', '发「喂」，在水里养一条自己的鱼', '长到 3 斤发「咬」，下一个上场就是你', '鱼会一直留着，下次来接着养', '发「前」，鱼游到镜头前；发「后」，游回深处', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到沉船那边']
 };
 
 // ==================== 6. 鱼对钓鱼佬 ====================
@@ -659,6 +659,20 @@ function campWord(v, text) {
   hud.cheer(c.side, v.name, c.side === 'a' ? '拉！' : '冲！');
   if (mine && c.side === 'f') duel.burst(); else if (seat && c.side === 'a') duel.pump();
   return true;
+}
+// 「左」「右」「上」「下」「前」「后」：平时指挥自己的鱼；大鱼在场时算给自己那队喊一声，还能指挥上场的那条——有主人的只听主人，人机的谁喊都听
+function wayWord(v, s) {
+  const card = duel.card, mine = card?.owner?.key === v.key, way = s.steps[0];
+  if (calling()) {
+    if (duel.phase === 'tease' && mine && way[2]) { if (way[2] > 0) duel.bite(); else duel.flee(true); hud.cheer('f', v.name, way[2] > 0 ? '咬！' : '溜了！'); return; } // 试探时，主人往前就是咬，往后就是走
+    const side = match.boss ? 'a' : match.sideOf(v.key) || (seatOf(v.key) >= 0 ? 'a' : 'f'); if (!match.cheer(v, side, 1, state.time)) return;
+    if (!match.boss && !match.sideOf(v.key)) match.join(v.key, side); if (side === 'f') crowd.adopt(v);
+    hud.cheer(match.boss && match.who.size % 2 === 0 ? 'f' : side, v.name, side === 'a' ? `${s.word}拉！` : `${s.word}！`);
+    if (side === 'a') { if (match.boss || !card?.angler || card.angler.key === v.key) duel.pump(way); } else if (mine || !card?.owner) duel.burst(way);
+    return;
+  }
+  if (seatOf(v.key) >= 0) { if (!state.notice) state.notice = { text: `${v.name} 在钓位上，发「鱼」才能下水游`, until: state.time + 2.6 }; return; }
+  crowd.steer(v, s);
 }
 // 「咬」：正在试探的那条鱼的主人说了算；别的鱼报名，下一个上场
 function wantBite(v) {
@@ -950,10 +964,12 @@ const FEED = /^(?:喂{1,6}(?=$|[^\u4e00-\u9fa5]|鱼|食|它|我|蚯蚓|一)|投�
 function handleComment(v, content, { isSelf = false, hide = false } = {}) {
   const text = String(content || '').trim();
   if (!text) return;
+  if (v.key.startsWith('hand-')) bookIn = Math.min(bookIn, 2); // 主播代发：两秒内存盘，控制面板马上看得到几斤
   const plain = text.normalize('NFKC'), m = plain.match(/^([1-4])\s*(?:号|号位|号钩)?$/); // 全角的１２３４也认
   if (FEED.test(plain)) { feed(v); if (!hide) pushComment(v.name, text, isSelf); return; }
   if (MINE.test(plain)) { meet(v, { quietly: true }); crowd.adopt(v); crowd.card(v, { ...fishCard(book.get(v.key)), come: true, title: book.get(v.key).streak > 1 ? `${v.name} · 连着来了 ${book.get(v.key).streak} 天` : v.name }); if (!hide) pushComment(v.name, text, isSelf); return; }
   meet(v, { quietly: Boolean(m) });
+  const way = m ? null : steerOf(plain); if (way) { wayWord(v, way); if (!hide) pushComment(v.name, text, isSelf); return; }
   if (m) {
     const idx = Number(m[1]) - 1;
     if (isSelf) state.selectedHook = idx;

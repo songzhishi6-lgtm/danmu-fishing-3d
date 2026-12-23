@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { loadFish, createFish, fishStats } from './vendor/fish-kit/fish-kit.js';
-import { WaterWorld, SPOT_X } from './world/water-world.js?v=32';
-import { Tackle } from './world/tackle.js?v=32';
-import { GiftFx } from './world/gift-fx.js?v=32';
-import { WATER_Y as WATER_TOP_Y } from './world/glsl.js?v=32'; // 真实水面高度
+import { WaterWorld, SPOT_X } from './world/water-world.js?v=34';
+import { Tackle } from './world/tackle.js?v=34';
+import { GiftFx } from './world/gift-fx.js?v=34';
+import { WATER_Y as WATER_TOP_Y } from './world/glsl.js?v=34'; // 真实水面高度
 
 // ==================== 1. 全 27 款着色器 3D 鱼种（7 款国产贵州淡水主力 + 20 款 fish-kit 海洋图库） ====================
 export const FISH_SPECIES = [
@@ -804,7 +804,7 @@ export class FishStage {
     if (jin) n.weightJin = jin;
     this.fishList.pop();
     this.fishList[i] = n;
-    n.yaw = f.yaw; n.owner = f.owner; n.hold = f.hold; n.follow = f.follow; n.home = f.home; n.slot = f.slot; n.goto = f.goto; n.sent = f.sent; if (f.act?.k === 'show') { n.act = f.act; n.pitch = f.pitch; n.bank = f.bank; } f.act = null; n.bold = f.bold; n.play = f.play; n.greed = f.greed;
+    n.yaw = f.yaw; n.owner = f.owner; n.hold = f.hold; n.follow = f.follow; n.home = f.home; n.slot = f.slot; n.goto = f.goto; n.sent = f.sent; if (f.act?.k === 'show' || f.act?.k === 'drive') { n.act = f.act; n.pitch = f.pitch; n.bank = f.bank; } f.act = null; n.bold = f.bold; n.play = f.play; n.greed = f.greed;
     if (puff) this.world.bubbles(n.pos, Math.round(30 * puff), 0.05 + Math.max(f.lengthCm, n.lengthCm) * 0.0028, 0.022, 0.05);
     f.actor.dispose();
     return n;
@@ -1322,7 +1322,7 @@ export class FishStage {
         }
         f.scare = undefined;
         if (f.act && this.social) { // 正在和别的鱼互动；贪吃的看见有东西掉下来就顾不上了
-          if (!['startle', 'chase', 'flee', 'show'].includes(f.act.k) && f.greed > 0.25 && this.lures.some((l) => f.pos.distanceTo(l.pos) < l.r * 0.8)) this.social._end(f); else if (this.social.steer(f, dt)) continue;
+          if (!['startle', 'chase', 'flee', 'show', 'drive'].includes(f.act.k) && f.greed > 0.25 && this.lures.some((l) => f.pos.distanceTo(l.pos) < l.r * 0.8)) this.social._end(f); else if (this.social.steer(f, dt)) continue;
         }
         if (tr) {
           tr.t -= dt;

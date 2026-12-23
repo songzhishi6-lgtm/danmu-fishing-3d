@@ -1,6 +1,6 @@
 // 钓手视角里的鱼竿：弯多少看线上有多紧。每帧从握把开始一节节往外推，长度不变，只有方向慢慢弯向鱼那边
 import * as THREE from 'three';
-import { L_AIR, L_MIRROR } from './water-world.js?v=32';
+import { L_AIR, L_MIRROR } from './water-world.js?v=34';
 
 const N = 32, R = 8, LEN = 1.62;
 

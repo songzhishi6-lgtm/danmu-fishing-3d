@@ -22,18 +22,28 @@
     .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
     .row > small { color: var(--dim); min-width: 5em; }
     input { background: #0b1719; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font: inherit; min-width: 0; }
-    #text { flex: 1 1 200px; } #name { width: 150px; }
+    #text, #r-text { flex: 1 1 200px; } #name { width: 150px; } #r-name { width: 240px; }
     button { background: #1d3536; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; font: inherit; cursor: pointer; }
     button:hover { border-color: var(--go); } button:active { transform: translateY(1px); }
     button.on { background: var(--go); color: #221803; border-color: var(--go); font-weight: 600; }
     :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+    button:disabled { color: var(--dim); cursor: default; border-color: var(--line); transform: none; }
+    button.go { background: var(--go); color: #221803; border-color: var(--go); font-weight: 600; } button.go:disabled { background: #1d3536; color: var(--dim); border-color: var(--line); font-weight: 500; }
+    details.sim { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0 18px; margin-bottom: 16px; }
+    details.sim[open] { padding-bottom: 18px; } summary { padding: 14px 0; color: var(--dim); font-weight: 600; cursor: pointer; } summary b { color: var(--bad); }
+    .people { list-style: none; margin: 14px 0 0; padding: 0; } .people:empty { display: none; }
+    .people li { grid-template-columns: minmax(0, 1fr) 5em 8em auto; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); border-bottom: 0; }
+    .people li[hidden] { display: none; }
+    .people .who { background: none; border: 0; padding: 4px 0; text-align: left; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .people .who:hover { color: var(--go); }
+    .people li.now .who { color: var(--go); } .people .acts { display: flex; gap: 6px; } .people .acts button { padding: 6px 12px; } .people .acts .go { min-width: 6.4em; }
+    #r-note { min-height: 1.6em; } #r-note.bad { color: var(--bad); }
     ol { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; font-size: 14px; }
     li { display: grid; grid-template-columns: 5.5em 4em 8em 1fr; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
     li span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } li b { overflow-wrap: anywhere; font-weight: 500; }
     code { background: #0b1719; padding: 2px 6px; border-radius: 5px; font-size: 13px; overflow-wrap: anywhere; }
     p { margin: 8px 0 0; color: var(--dim); }
     table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; } th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); font-weight: 500; } th { color: var(--dim); font-size: 13px; } th:first-child, td:first-child { text-align: left; }
-    @media (max-width: 560px) { li { grid-template-columns: 5em 3em 1fr; } li b { grid-column: 1 / -1; } }
+    @media (max-width: 560px) { li { grid-template-columns: 5em 3em 1fr; } li b { grid-column: 1 / -1; } .people li { grid-template-columns: minmax(0, 1fr) auto; } .people li b { grid-column: auto; } .people .last { display: none; } .people .acts { grid-column: 1 / -1; } }
   </style>
 </head>
 <body>
@@ -57,7 +67,23 @@
     </section>
 
     <section>
-      <h2>模拟观众（走的是和真实弹幕完全一样的通道）</h2>
+      <h2>主播代发（弹幕没接通时，替真实观众发）</h2>
+      <div class="row">
+        <input id="r-name" maxlength="16" list="r-names" autocomplete="off" placeholder="观众昵称，回车就喂一口" aria-label="观众昵称" /><datalist id="r-names"></datalist>
+        <button class="go" id="r-feed">喂</button>
+        <input id="r-text" maxlength="60" placeholder="说了别的话，抄在这里，回车发送" aria-label="观众说的话" />
+        <button id="r-send">发送</button>
+      </div>
+      <div class="row"><small>还发了</small><button data-r="我的鱼">我的鱼</button><button data-r="拉">拉</button><button data-r="冲">冲</button><button data-r="咬">咬</button><button data-r="鱼">鱼</button><button data-r="1">1 号钓位</button><button data-r="2">2</button><button data-r="3">3</button><button data-r="4">4</button></div>
+      <div class="row"><small>指挥鱼</small><button data-r="左">← 左</button><button data-r="右">→ 右</button><button data-r="上">↑ 上</button><button data-r="下">↓ 下</button><button data-r="前">前（游近）</button><button data-r="后">后（游远）</button></div>
+      <div class="row"><small>送了礼</small><button data-rg="小心心,1">小心心、玫瑰</button><button data-rg="小心心,10">×10</button><button data-rg="棒棒糖,1">棒棒糖、啤酒</button><button data-rg="墨镜,1">墨镜、跑车</button><button data-rg="小龙虾,1">小龙虾</button></div>
+      <p id="r-note" role="status"></p>
+      <ul class="people" id="people" aria-label="代发过的观众"></ul>
+      <p>只发直播间里真有人发的评论、真有人送的礼物。鱼按昵称认主人，会存下来，也算进「留人情况」；同一个人每次都要输入同一个昵称。弹幕接通以后就别再用它，本人一说话，鱼会按昵称认回去。</p>
+    </section>
+
+    <details class="sim">
+      <summary>彩排用：模拟观众（正式开播别用）<b id="sim-on" hidden> · 自动热场正开着</b></summary>
       <div class="row">
         <input id="name" maxlength="16" placeholder="昵称（空着就随机）" aria-label="昵称" />
         <input id="text" maxlength="60" placeholder="说点什么，回车发送" aria-label="评论内容" />
@@ -65,10 +91,11 @@
       </div>
       <div class="row"><small>站队</small><button data-c="鱼">鱼（当鱼）</button><button data-c="钓手">钓手</button><button data-c="1">1 号钓位</button><button data-c="2">2</button><button data-c="3">3</button><button data-c="4">4</button></div>
       <div class="row"><small>对决</small><button data-c="拉">拉（帮钓手）</button><button data-c="冲">冲（帮鱼）</button><button data-c="咬">咬（鱼主人上场）</button><button data-c="跑">跑（鱼主人溜走）</button></div>
+      <div class="row"><small>指挥鱼</small><button data-c="左">← 左</button><button data-c="右">→ 右</button><button data-c="上">↑ 上</button><button data-c="下">↓ 下</button><button data-c="前">前（游近）</button><button data-c="后">后（游远）</button></div>
       <div class="row"><small>平时</small><button data-c="喂">喂（养自己的鱼）</button><button data-c="我的鱼">我的鱼</button><button data-c="锦鲤">锦鲤</button><button data-c="草鱼">草鱼</button><button data-c="转圈">转圈</button><button data-c="蚯蚓怎么卖">蚯蚓怎么卖</button><button data-c="蚯蚓粪多少钱">蚯蚓粪多少钱</button></div>
       <div class="row"><small>礼物</small><button data-g="小心心,1">红蚯蚓</button><button data-g="小心心,10">红蚯蚓 ×10</button><button data-g="棒棒糖,1">打重窝</button><button data-g="墨镜,1">金竿特效</button><button data-g="小龙虾,1">小龙虾</button></div>
       <div class="row"><small>其他</small><button data-t="like">点赞 ×10</button><button data-t="enter">进直播间</button><button data-t="follow">关注</button><button data-t="share">分享</button><button id="busy" aria-pressed="false">自动热场</button></div>
-    </section>
+    </details>
 
     <section>
       <h2>留人情况（最近 7 天，不算模拟观众）</h2>
@@ -91,7 +118,7 @@
   <script>
     const $ = (id) => document.getElementById(id);
     const NAMES = ['黔山钓叟', '小七爱钓鱼', '夜钓阿伟', '不空军不回家', '芒果冰', '老周的鱼竿', '水库守夜人', '一只橘猫', '钓鱼佬小陈', '晚风', '苗岭阿妹', '七星漂', '菜园子张姐', '江边老李', '喝茶的鱼'];
-    const LINES = ['这水也太真了', '喂', '喂', '喂', '我的鱼', '锦鲤', '刚进来，这是游戏吗', '鱼', '3', '哈哈哈那条好肥', '转圈', '钓手', '老板蚯蚓怎么卖', '草鱼', '2', '咬', '好解压', '鲫鱼', '1', '这光影绝了', '4', '黄辣丁', '蚯蚓粪能种菜吗', '鱼'];
+    const LINES = ['这水也太真了', '喂', '喂', '喂', '左', '右', '上', '左上', '前', '往右游', '后', '下', '我的鱼', '锦鲤', '刚进来，这是游戏吗', '鱼', '3', '哈哈哈那条好肥', '转圈', '钓手', '老板蚯蚓怎么卖', '草鱼', '2', '咬', '好解压', '鲫鱼', '1', '这光影绝了', '4', '黄辣丁', '蚯蚓粪能种菜吗', '鱼'];
     const SHOUT = { a: ['拉', '拉', '拉拉拉', '稳住', '收线'], f: ['冲', '冲', '冲冲冲', '快跑', '甩掉它'] }; // 一半人帮钓手，一半人帮鱼
     const pick = (a) => a[Math.floor(Math.random() * a.length)];
     let seq = Date.now(), lastName = '';
@@ -109,7 +136,7 @@
 
     let busy = 0;
     $('busy').onclick = () => {
-      const on = !busy; $('busy').classList.toggle('on', on); $('busy').setAttribute('aria-pressed', on); $('busy').textContent = on ? '停止热场' : '自动热场';
+      const on = !busy; $('busy').classList.toggle('on', on); $('busy').setAttribute('aria-pressed', on); $('busy').textContent = on ? '停止热场' : '自动热场'; $('sim-on').hidden = !on;
       if (!on) { clearTimeout(busy); busy = 0; return; }
       const step = () => {
         const n = pick(NAMES), u = { nickname: n, uid: 'sim-' + n }, r = Math.random();
@@ -119,6 +146,54 @@
       };
       busy = setTimeout(step, 10);
     };
+
+    // ---------- 主播代发 ----------
+    const people = new Map(), clean = (s) => s.replace(/\s+/g, ' ').replace(/^\s*[@＠]\s*/, '').replace(/\s*[:：]\s*$/, '').trim(); // 和网关用同一套规则，同一个人不会变成两条鱼
+    const note = (t, bad = false) => { $('r-note').textContent = t; $('r-note').classList.toggle('bad', bad); };
+    const ago = (t) => { const m = (Date.now() - t) / 60000; return m < 1 ? '刚刚' : m < 60 ? `${Math.floor(m)} 分钟前` : m < 1440 ? `${Math.floor(m / 60)} 小时前` : `${Math.floor(m / 1440)} 天前`; };
+    const waitOf = (p) => Math.max(0, Math.ceil((p.ate + (p.total < 3 ? 12 : 45) * 1000 - Date.now()) / 1000)); // 和 fish-book.js 的 hungryIn 一样：头两口之后等 12 秒，再往后 45 秒
+    function person(name, top) { // 名单的次序不来回跳，免得点错人：新来的加在最上面，别人不动
+      let p = people.get(name); if (p) return p;
+      const li = document.createElement('li'), el = (tag, cls, text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = text; return e; };
+      p = { name, w: 0, streak: 1, seen: 0, ate: 0, total: 0, li, wEl: el('b'), tEl: el('span', 'last'), feed: el('button', 'go', '喂') };
+      const who = el('button', 'who', name), acts = el('div', 'acts'); who.title = '选中这位，再点上面的按钮'; who.onclick = () => choose(name);
+      p.feed.onclick = () => relay(name, { type: 'comment', content: '喂' }, '喂'); acts.append(p.feed);
+      for (const t of ['拉', '冲']) { const b = el('button', '', t); b.onclick = () => relay(name, { type: 'comment', content: t }, t, b); acts.append(b); }
+      li.append(who, p.wEl, p.tEl, acts); people.set(name, p); if (top) $('people').prepend(li); else $('people').append(li);
+      const o = document.createElement('option'); o.value = name; $('r-names').append(o); p.opt = o; return p;
+    }
+    function choose(name) { $('r-name').value = name; paint(); }
+    function paint() {
+      const now = clean($('r-name').value); let n = 0;
+      for (const p of people.values()) {
+        p.li.hidden = false; p.li.classList.toggle('now', p.name === now);
+        p.wEl.textContent = p.w ? `${p.w} 斤` : '新来的'; p.tEl.textContent = `${ago(p.seen)}${p.streak > 1 ? ` · 连着 ${p.streak} 天` : ''}`;
+        const s = waitOf(p), t = s ? `${s} 秒后再喂` : '喂'; if (p.feed.textContent !== t) p.feed.textContent = t; p.feed.disabled = s > 0;
+      }
+      for (const li of $('people').children) li.hidden = ++n > 20; // 只列 20 位，其余的输入昵称就会提示
+    }
+    async function relay(raw, m, label, btn) {
+      const name = clean(raw); if (!name) { note('先填观众的昵称', true); $('r-name').focus(); return false; }
+      const p = people.get(name); if (label === '喂' && p && waitOf(p)) { note(`${name} 的鱼刚吃过，${waitOf(p)} 秒后再喂`, true); return false; }
+      if (btn) { btn.disabled = true; setTimeout(() => { btn.disabled = false; }, m.type === 'gift' ? 1500 : 500); } // 手快点两下只算一下
+      let r; try { const q = await fetch('/relay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ msgId: 'hand-' + seq++, nickname: name, ...m }) }); if (!q.ok) throw 0; r = await q.json(); }
+      catch { note('没发出去：网关没有回应，请确认它还在运行。', true); return false; }
+      if (!r.clients) { note(m.type === 'gift' ? `画面还没连上。${name} 的${label}先留着，10 分钟内连上会自动补播` : `画面还没连上，${name} 的「${label}」没播出来。先打开直播画面再发一次`, true); return false; }
+      const me = person(name, true); me.seen = Date.now(); if (label === '喂') { me.ate = Date.now(); me.total++; }
+      note(`已发到画面：${name} ${m.type === 'gift' ? `送了${label}` : `「${label}」`}`); paint(); tick(); if (label === '喂') setTimeout(hands, 3500); return true;
+    }
+    async function hands() {
+      let L; try { const q = await fetch('/hands'); if (!q.ok) return; L = await q.json(); } catch { return; }
+      for (const x of L) { const p = person(x.name, false); p.w = x.w; p.streak = x.streak; p.seen = Math.max(p.seen, x.seen); if (x.ate >= p.ate) { p.ate = x.ate; p.total = x.total; } }
+      const have = new Set(L.map((x) => x.name)); for (const p of people.values()) if (!have.has(p.name) && Date.now() - p.seen > 60000) { p.li.remove(); p.opt.remove(); people.delete(p.name); } // 弹幕接通后本人认回去的，从名单里拿掉
+      paint();
+    }
+    const feedNow = async () => { if (await relay($('r-name').value, { type: 'comment', content: '喂' }, '喂')) $('r-name').select(); };
+    const sayNow = async () => { const t = $('r-text').value.trim(); if (!t) { note('先填观众说的话', true); return; } if (await relay($('r-name').value, { type: 'comment', content: t }, t)) $('r-text').value = ''; };
+    const enter = (id, f) => { $(id).onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) f(); }; }; // 打拼音选字时的回车不算
+    $('r-feed').onclick = feedNow; $('r-send').onclick = sayNow; enter('r-name', feedNow); enter('r-text', sayNow); $('r-name').oninput = paint;
+    document.querySelectorAll('[data-r]').forEach((b) => { b.onclick = () => relay($('r-name').value, { type: 'comment', content: b.dataset.r }, b.dataset.r, b); });
+    document.querySelectorAll('[data-rg]').forEach((b) => { b.onclick = () => { const [giftName, n] = b.dataset.rg.split(','); relay($('r-name').value, { type: 'gift', giftName, count: +n }, `${b.textContent.startsWith('×') ? '小心心 ' : ''}${b.textContent}`, b); }; });
 
     const T = { comment: '评论', gift: '礼物', follow: '关注', share: '分享', like: '点赞' };
     async function tick() {
@@ -140,7 +215,7 @@
       let L; try { L = await (await fetch('/days')).json(); } catch { return; } if (!Array.isArray(L) || !L.length) return;
       $('days').replaceChildren(...L.slice(-7).reverse().map((d) => { const tr = document.createElement('tr'); for (const t of [d.d, d.talk, d.fresh, Math.max(0, d.talk - d.fresh), d.visits ? `${(d.mins / d.visits).toFixed(1)} 分钟` : '–', d.feeds]) { const td = document.createElement('td'); td.textContent = t; tr.append(td); } return tr; }));
     }
-    setUrl('/douyin'); tick(); setInterval(tick, 1500); days(); setInterval(days, 30000);
+    setUrl('/douyin'); tick(); setInterval(tick, 1500); days(); setInterval(days, 30000); hands(); setInterval(hands, 10000); setInterval(paint, 1000);
   </script>
 </body>
 </html>

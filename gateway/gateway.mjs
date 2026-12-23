@@ -105,6 +105,7 @@ export function pushSignature(headers, body, secret) {
 export function isLocalRequest(remote, headers) {
   return isNear(remote, headers) && /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(headers.host ?? '') && (!headers.origin || LOCAL.test(headers.origin));
 }
+const cleanName = (s) => s.replace(/\s+/g, ' ').replace(/^[@＠]\s*/, '').replace(/\s*[:：]$/, '').trim(); // 从评论里抄来的昵称，常带着 @ 和冒号
 const readBody = (req, max) => new Promise((ok, no) => { const c = []; let n = 0; req.on('data', (d) => { n += d.length; if (n > max) { no(new Error('too large')); req.destroy(); } else c.push(d); }); req.on('end', () => ok(Buffer.concat(c).toString('utf8'))); req.on('error', no); });
 const send = (res, code, body, type = 'application/json; charset=utf-8') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
 
@@ -130,6 +131,8 @@ function serveGame(req, res, url) {
 // ---------- 养鱼簿：观众的鱼存一份在硬盘上，清了直播软件的缓存、换了电脑都还在（data/fish-book.json，只有昵称和编号） ----------
 const BOOK = path.resolve(process.env.FISH_BOOK || path.join(DIR, 'data', 'fish-book.json')); let bookBusy = Promise.resolve();
 const readBook = () => fs.promises.readFile(BOOK, 'utf8').then((t) => { JSON.parse(t); return t; }).catch(() => fs.promises.readFile(`${BOOK}.bak`, 'utf8').then((t) => { JSON.parse(t); return t; }).catch(() => 'null')); // 主文件坏了就用备份
+// 主播代发过的观众，最近来的在前：控制面板用来一点就发
+const hands = async () => { const L = JSON.parse(await readBook())?.all ?? []; return L.filter((r) => Array.isArray(r) && String(r[0]).startsWith('hand-')).sort((a, b) => b[8] - a[8]).slice(0, 200).map((r) => ({ name: r[0].slice(5), w: r[2], streak: r[6], seen: r[8], ate: r[10], total: r[12] })); };
 async function writeBook(text) {
   const d = JSON.parse(text); if (d?.v !== 1 || !Array.isArray(d.all)) throw new Error('不是养鱼簿');
   await fs.promises.mkdir(path.dirname(BOOK), { recursive: true }); const old = await fs.promises.stat(`${BOOK}.bak`).catch(() => null);
@@ -156,6 +159,13 @@ const server = http.createServer(async (req, res) => {
     if (url === '/book' && req.method === 'PUT') {
       if (!String(req.headers['content-type']).startsWith('application/json')) return send(res, 415, { err: 'json only' });
       const t = await readBody(req, 4 << 20), job = bookBusy.then(() => writeBook(t)); bookBusy = job.catch(() => {}); await job; return send(res, 200, { ok: true });
+    }
+    if (url === '/hands' && req.method === 'GET') return send(res, 200, await hands());
+    if (req.method === 'POST' && url === '/relay') { // 主播替真实观众发：只收评论和礼物，编号按昵称定，同一个昵称永远是同一条鱼
+      if (!String(req.headers['content-type']).startsWith('application/json')) return send(res, 415, { err: 'json only' });
+      const L = normalizeMessage(await readBody(req, 1 << 16)).filter((e) => e.type === 'comment' || e.type === 'gift').map((e) => { const nickname = cleanName(e.nickname); return { ...e, nickname, uid: `hand-${nickname}` }; });
+      if (!L.length || L.some((e) => !e.nickname || (e.type === 'comment' && !e.content))) return send(res, 400, { err: '要有昵称和内容' });
+      return send(res, 200, { accepted: accept(L, '代发'), clients: clients.size });
     }
     if (req.method === 'POST' && url === '/sim') {
       if (!String(req.headers['content-type']).startsWith('application/json')) return send(res, 415, { err: 'json only' });
