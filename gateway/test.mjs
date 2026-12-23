@@ -167,6 +167,21 @@ test('对决规则：巨物不分队，全场一起拉，人多人少都有得�
 
 const { FishBook, FIGHT, titleOf } = await import('../fish-book.js'), V = (k) => ({ key: k, name: `名${k}` }), H = 3600e3;
 const clock = (at = new Date(2026, 5, 10, 20).getTime()) => { const c = { t: at }; return [c, new FishBook({ now: () => c.t })]; };
+const { Garden, isSoil, goalFor, SOIL_WAIT, BLOOM } = await import(`data:text/javascript;base64,${readFileSync(path.join(DIR, '..', 'garden.js')).toString('base64')}`);
+test('养水草：听得懂施肥，问货和聊天不算', () => {
+  for (const t of ['施肥', '施肥！', '施肥施肥', '我来施肥', '给水草施肥', '种草', '种水草', '撒一把粪', '撒蚯蚓粪', '蚯蚓粪', '养草']) assert.equal(isSoil(t), true, t);
+  for (const t of ['', '施肥怎么弄', '蚯蚓粪多少钱', '蚯蚓粪能种菜吗', '种草莓', '那条鱼好肥', '化肥', '减肥', '养鱼', '喂']) assert.equal(isSoil(t), false, t);
+});
+test('养水草：每人隔一会儿撒一把，撒够就开花，再养下一茬', () => {
+  const g = new Garden(); assert.equal(g.goal, 10); assert.equal(g.pour('a', '甲').ok, true); assert.equal(g.pour('a', '甲').wait, SOIL_WAIT); g.tick(SOIL_WAIT); assert.equal(g.pour('a', '甲').ok, true);
+  for (let i = 0; i < 7; i++) assert.equal(g.pour('u' + i, '路人' + i).full, false); assert.equal(g.pour('z', '最后一个', 8).full, true); assert.equal(g.k, 1); assert.equal(g.goal, goalFor(8)); assert.equal(g.no, 2);
+  assert.equal(g.pour('y', '早来的').n, 1); const d = g.bloom(); assert.equal(d.no, 1); assert.equal(d.who.size, 9); assert.equal(d.who.get('a').n, 2); assert.equal(g.bloom(), null); assert.equal(g.blooming, true); assert.equal(g.tick(BLOOM - 1), false); assert.equal(g.tick(2), true); assert.equal(g.n, 1); assert.ok(g.k < 0.1);
+  assert.deepEqual([0, 5, 100, NaN].map(goalFor), [10, 23, 60, 10]);
+});
+test('养水草：存得回来，模拟观众不存，坏存档不影响开播', () => {
+  const g = new Garden(); g.pour('a', '甲'); g.pour('hand-乙', '乙'); g.pour('sim-丙', '丙'); const s = JSON.parse(JSON.stringify(g.save())), h = new Garden(); h.load(s); assert.equal(h.n, 2); assert.deepEqual([...h.who.keys()], ['a', 'hand-乙']);
+  for (const x of [null, 5, 'x', {}, { n: 'a', no: -3, goal: 1e9, who: [1, [2], ['k', 'n', 'z']] }, { n: 999, goal: 12 }]) { const q = new Garden(); q.load(x); assert.ok(q.n < q.goal && q.no >= 1 && q.goal <= 60, JSON.stringify(x)); q.pour('b', '乙'); }
+});
 test('养鱼：三口就能上场，之后越大越慢，刷屏没用', () => {
   const [c, b] = clock(); assert.equal(b.meet(V('a')).kind, 'new'); assert.equal(b.get('a').w, 0.5);
   assert.equal(b.feed('a').gain, 0.7); const again = b.feed('a'); assert.equal(again.ok, false); assert.ok(again.wait > 0 && again.wait <= 12);

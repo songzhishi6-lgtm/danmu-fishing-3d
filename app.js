@@ -1,5 +1,5 @@
-import { FishStage, FISH_SPECIES, MOTION_LIST, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=34';
-import { SoundFX } from './sound-fx.js?v=34';
+import { FishStage, FISH_SPECIES, MOTION_LIST, BAIT_CONFIG, SPOT_DEFS } from './fish-stage.js?v=35';
+import { SoundFX } from './sound-fx.js?v=35';
 
 // ==================== 1. 常量与配置 ====================
 const CAM_META = {

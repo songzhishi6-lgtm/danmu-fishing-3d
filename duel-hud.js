@@ -30,7 +30,7 @@ const SAY = {
 };
 const AD = {
   worm: { src: 'assets/base-worms.mp4', title: '红蚯蚓', sub: '刚才钩上挂的就是它' },
-  soil: { src: 'assets/base-beds.mp4', title: '蚯蚓粪', sub: '养花种菜用得上' }
+  soil: { src: 'assets/base-beds.mp4', title: '蚯蚓粪', sub: '养花种菜也用它' }
 };
 
 // 蚯蚓堆只在片头一秒多：放慢看清楚，后面的大棚正常速度

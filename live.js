@@ -1,13 +1,15 @@
-import { FishStage, BAIT_CONFIG, SPOT_DEFS, PHONE } from './fish-stage.js?v=34';
-import { SoundFX } from './sound-fx.js?v=34';
-import { DouyinBridge } from './douyin-bridge.js?v=34';
-import { ViewerFish } from './viewer-fish.js?v=34';
-import { FishBook, FIGHT, titleOf, jin } from './fish-book.js?v=34';
-import { Match, steerOf } from './match.js?v=34';
-import { Duel } from './duel.js?v=34';
-import { Social } from './fish-social.js?v=34';
-import { DuelHud, BOT, slowWorms } from './duel-hud.js?v=34';
-import { screenName } from './gateway/live-events.js?v=34';
+import { FishStage, BAIT_CONFIG, SPOT_DEFS, PHONE } from './fish-stage.js?v=35';
+import { SoundFX } from './sound-fx.js?v=35';
+import { DouyinBridge } from './douyin-bridge.js?v=35';
+import { ViewerFish } from './viewer-fish.js?v=35';
+import { FishBook, FIGHT, titleOf, jin } from './fish-book.js?v=35';
+import { Match, steerOf } from './match.js?v=35';
+import { Duel } from './duel.js?v=35';
+import { Social } from './fish-social.js?v=35';
+import { Garden, isSoil } from './garden.js?v=35';
+import { GardenFx } from './world/garden-fx.js?v=35';
+import { DuelHud, BOT, slowWorms } from './duel-hud.js?v=35';
+import { screenName } from './gateway/live-events.js?v=35';
 
 // 正式开播：live.html?live=1&ws=ws://127.0.0.1:9001/douyin&win=5
 // 关闭一切模拟数据，自动进入纯净画面并连接网关；boss = 每隔几分钟来一条全场一起拉的巨物（0 = 不要）
@@ -24,7 +26,7 @@ const PRODUCTS = [
   { id: 3, title: '纯牛粪高有机质蚯蚓粪', price: '29.9' }
 ];
 const MOCK_USERS = ['野钓老王', '贵州阿强', '江南夜钓人', '爱养花的李姐', '杭州阿明', '阳台种菜叔', '不挂底不回家', '海钓小周'];
-const MOCK_LINES = ['左', '右', '往上游', '前', '下', '喂', '喂', '喂', '喂蚯蚓', '我的鱼', '这水也太真了', '锦鲤', '鱼', '我那条鱼呢', '转圈', '哈哈哈那条好肥', '草鱼', '刚进来，这是游戏吗', '好解压', '鲫鱼', '咬', '这光影绝了'];
+const MOCK_LINES = ['施肥', '施肥', '施肥', '种草', '左', '右', '往上游', '前', '下', '喂', '喂', '喂', '喂蚯蚓', '我的鱼', '这水也太真了', '锦鲤', '鱼', '我那条鱼呢', '转圈', '哈哈哈那条好肥', '草鱼', '刚进来，这是游戏吗', '好解压', '鲫鱼', '咬', '这光影绝了'];
 const MOCK_CALLS = ['拉', '拉拉拉', '冲', '冲啊', '稳住', '快跑', '拉', '冲'];
 
 const $ = (id) => document.getElementById(id);
@@ -75,6 +77,8 @@ const state = {
   boats: [0, 0, 0, 0],        // 每个钓位离镜头有多近（1 = 就在眼前），用来调明暗
   feeds: [],    // 画面正紧张时喂的：鱼已经长了，蚯蚓等平静了再落下来：{ v, r }
   feedIn: 0,
+  pours: [], pourIn: 0, // 画面正紧张时施的肥：已经算数了，等平静了再撒下来：{ v, k }
+  soilAdAt: -99,
   bossAt: Infinity, bossCall: 0, // 下一条巨物什么时候来
   boardT: 0,    // 排行还要亮几秒
   gains: [], gainIn: 0, // 一场打完，各人的鱼长了多少：一条条飘出来
@@ -345,6 +349,30 @@ function serve(v, r) {
   e.w ??= Math.max(0.5, book.get(v.key).w - r.gain); crowd.settle(e); if (social.command(e.fish, 'show')) e.fish.act.food = (f, side) => { const w = stage.gifts.feed(f, done, side); if (w) sfx.playPlop(); else done(); return w; }; else done(); // 游到镜头前来吃，主人看得清
 }
 function playFeeds(dt) { if (state.feeds.length && (state.feedIn -= dt) <= 0 && quietNow() && stage.assetsReady) { state.feedIn = 0.7; const { v, r } = state.feeds.shift(); serve(v, r); } }
+// 「施肥」：撒一把蚯蚓粪，大家的水草长高一截；撒够了开花，出过力的人鱼都长一点
+const garden = new Garden(), gardenFx = new GardenFx(stage), GRASS = () => (stage.realm === 'marine' ? '海草' : '水草');
+function soil(v) {
+  meet(v); const r = garden.pour(v.key, v.name, book.here(180));
+  if (!r.ok) { if (calling()) hud.cheer('f', v.name, `${r.wait} 秒后再施肥`); else crowd.say(v, `刚施过，${r.wait} 秒后再来`, { tone: 'event' }); return; }
+  if (calling()) hud.cheer('f', v.name, '施肥 +1');
+  const L = state.pours, o = L.find((x) => x.v.key === v.key), k = r.full ? 1 : garden.k; if (o) o.k = k; else { L.push({ v, k }); if (L.length > 8) L.shift(); } // 人太多时只撒最近几把，前面的已经算进去了
+}
+function tickGarden(dt) {
+  if (garden.tick(dt)) gardenFx.reset(garden.k);
+  if (quietNow() && !stage.world.above && stage.assetsReady) {
+    if (state.pours.length && (state.pourIn -= dt) <= 0) { state.pourIn = 0.55; const { v, k } = state.pours.shift(), at = gardenFx.pour(garden.blooming ? 1 : k, () => sfx.bubble?.(0.7)); if (at) { sfx.playPlop(); crowd.label(`${v.name} 施了一把蚯蚓粪`, at, () => (at.on ? at : null), 3.4); } }
+    else if (!state.pours.length && !gardenFx.busy) {
+      gardenFx.goal = garden.k;
+      if (garden.due && gardenFx.k > 0.93) { // 长满了：开花，鱼围过来，出过力的都有份
+        const d = garden.bloom(), n = d.who.size; gardenFx.bloom(); sfx.playCatch(false); state.notice = { text: `第 ${d.no} 茬${GRASS()}${stage.realm === 'marine' ? '长满了' : '开花了'}，${n ? `${n} 个人` : '大家'}用蚯蚓粪养的`, until: state.time + 5.5 };
+        for (const key of d.who.keys()) { if (!book.get(key)) continue; const g = book.grow(key, 0.8); state.gains.push({ key, text: `+${jin(g.gain)}斤` }); }
+        state.soilAdAt = state.time + 5; saveProgress();
+      }
+    }
+    if (state.soilAdAt > 0 && state.time > state.soilAdAt && $('base-pip-card').hidden) { state.soilAdAt = -99; if (duel.phase === 'calm') basePip(8, true); } // 花开着的时候，放几秒蚯蚓粪的实拍
+  }
+  gardenFx.update(dt);
+}
 function overtake(p, q) { // 前十名里有人被超过：说一声，两边都有事做
   const no = book.rank(p.key); if (!no || no > 10 || p.w < FIGHT || state.time - state.overAt < 9 || duel.phase !== 'calm') return;
   state.overAt = state.time; state.notice = { text: `${p.name} 的鱼超过了 ${q.name}，排到第 ${no}`, until: state.time + 3.4 };
@@ -530,6 +558,7 @@ function saveProgress() {
       caughtCount: state.caughtCount,
       match: state.half && !state.half.done ? { a: 0, f: 0, no: match.no + 1 } : match.save(), // 中场时刷新：直接进下一局
       strikes: [...inFlight, ...stage.owed, ...state.strikeQueue],
+      garden: garden.save(),
       later: state.later,
       bossLeft: BOSS ? Math.max(20, Math.round(state.bossAt - state.time)) : null, // 刷新以后接着倒数，不重新等
       giftNo: bridge.lastGift // 播到第几个礼物；刷新后网关从这里往后补发
@@ -544,7 +573,7 @@ function loadProgress() {
     if (!d) return;
     state.strikeQueue.push(...(d.strikes || [])); // 未兑现的付费神竿跨天也保留
     state.later.push(...(d.later || []));
-    bridge.resumeFrom(d.giftNo);
+    bridge.resumeFrom(d.giftNo); garden.load(d.garden);
     match.load(d.match); if (BOSS && Number.isFinite(d.bossLeft)) state.bossAt = state.time + Math.min(BOSS, Math.max(20, d.bossLeft));
     if (d.day !== saveDay) return;
     state.leaderboard = new Map(d.leaderboard);
@@ -583,8 +612,8 @@ function placeOf(text) {
   return PLACES.findIndex((r) => r.test(m[1]));
 }
 const HINTS = {
-  freshwater: ['发「喂」，在水里养一条自己的鱼', '发 1~4，坐上钓位当钓手', '发「左」「右」「上」「下」，指挥自己的鱼', '发「喂」，喂它红蚯蚓就长大', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「我的鱼」，看它几斤、排第几', '发「锦鲤」「草鱼」，换成那种鱼', '发「喂」，在水里养一条自己的鱼', '长到 3 斤发「咬」，下一个上场就是你', '鱼会一直留着，下次来接着养', '发「前」，鱼游到镜头前；发「后」，游回深处', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到石洞那边'],
-  marine: ['发「喂」，在水里养一条自己的鱼', '发 1~4，坐上钓位当钓手', '发「左」「右」「上」「下」，指挥自己的鱼', '发「喂」，喂它红蚯蚓就长大', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「我的鱼」，看它几斤、排第几', '发「真鲷」「金枪鱼」，换成那种鱼', '发「喂」，在水里养一条自己的鱼', '长到 3 斤发「咬」，下一个上场就是你', '鱼会一直留着，下次来接着养', '发「前」，鱼游到镜头前；发「后」，游回深处', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到沉船那边']
+  freshwater: ['发「喂」，在水里养一条自己的鱼', '发 1~4，坐上钓位当钓手', '发「左」「右」「上」「下」，指挥自己的鱼', '发「喂」，喂它红蚯蚓就长大', '发「施肥」，撒一把蚯蚓粪，水草就长高', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「我的鱼」，看它几斤、排第几', '发「锦鲤」「草鱼」，换成那种鱼', '发「喂」，在水里养一条自己的鱼', '长到 3 斤发「咬」，下一个上场就是你', '鱼会一直留着，下次来接着养', '一起「施肥」，长满了就开花，鱼也跟着长', '发「前」，鱼游到镜头前；发「后」，游回深处', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到石洞那边'],
+  marine: ['发「喂」，在水里养一条自己的鱼', '发 1~4，坐上钓位当钓手', '发「左」「右」「上」「下」，指挥自己的鱼', '发「喂」，喂它红蚯蚓就长大', '发「施肥」，撒一把蚯蚓粪，海草就长高', '大鱼来了：发「拉」帮钓手，发「冲」帮鱼', '发「我的鱼」，看它几斤、排第几', '发「真鲷」「金枪鱼」，换成那种鱼', '发「喂」，在水里养一条自己的鱼', '长到 3 斤发「咬」，下一个上场就是你', '鱼会一直留着，下次来接着养', '一起「施肥」，长满了，鱼也跟着长', '发「前」，鱼游到镜头前；发「后」，游回深处', '发「打招呼」「追」「看镜头」，鱼会照做', '发「去3号」，鱼就游到沉船那边']
 };
 
 // ==================== 6. 鱼对钓鱼佬 ====================
@@ -613,12 +642,13 @@ const hud = new DuelHud($('hud'), { match, duel, top: TOP, sfx });
 const tensionOff = () => duel.phase !== 'calm'; // 对决有自己的对阵条，旧的张力条只给金竿和小鱼用
 const calling = () => ['approach', 'tease', 'strike', 'fight'].includes(duel.phase); // 这时候喊的「拉」「冲」才算数
 
-const HALF = { board: 6.2, ad: 21.2, rank: 27.4, end: 30.6 }; // 中场：先亮结果，再放基地实拍，然后看谁的鱼最大，最后开下一局
+const HALF = { board: 6.2, soil: 13.8, ad: 21.4, rank: 27.4, end: 30.6 }; // 中场：先亮结果，再放基地实拍，然后看谁的鱼最大，最后开下一局
 function tickHalf(dt) {
   const h = state.half; if (!h) return;
   const was = h.t, hit = (x) => was < x && h.t >= x; h.t += dt;
   if (hit(0)) { hideBasePip(); hud.round(h.win); }
-  if (hit(HALF.board)) { hud.ad(state.adNo++ % 2 ? 'soil' : 'worm'); applyProduct(state.adNo % 2 ? 0 : 2); }
+  if (hit(HALF.board)) { hud.ad('worm'); applyProduct(0); } // 两样货都露一遍：先红蚯蚓，再蚯蚓粪
+  if (hit(HALF.soil)) { hud.ad('soil'); applyProduct(2); }
   if (hit(HALF.ad)) { hud.ad(''); hud.board(boardRows(8), true, '发「喂」养一条自己的鱼，下次来还在'); }
   if (hit(HALF.rank)) { hud.board(null); state.boardOn = false; match.nextRound(); h.done = true; hud.next(match.no); saveProgress(); }
   if (h.t >= HALF.end) { state.half = null; hud.next(0); duel.hold = false; duel.left = 3; }
@@ -910,7 +940,7 @@ $('range-pace').addEventListener('input', (e) => { duel.pace = Number(e.target.v
 
 // 广告冠名与视频上传
 $('input-brand-text').addEventListener('input', (e) => {
-  $('brand-chip').textContent = e.target.value.trim();
+  state.brand = e.target.value.trim(); state.brandNow = '';
 });
 $('input-scene-video').addEventListener('change', (e) => {
   const file = e.target.files?.[0];
@@ -967,6 +997,7 @@ function handleComment(v, content, { isSelf = false, hide = false } = {}) {
   if (v.key.startsWith('hand-')) bookIn = Math.min(bookIn, 2); // 主播代发：两秒内存盘，控制面板马上看得到几斤
   const plain = text.normalize('NFKC'), m = plain.match(/^([1-4])\s*(?:号|号位|号钩)?$/); // 全角的１２３４也认
   if (FEED.test(plain)) { feed(v); if (!hide) pushComment(v.name, text, isSelf); return; }
+  if (isSoil(plain)) { soil(v); if (!hide) pushComment(v.name, text, isSelf); return; }
   if (MINE.test(plain)) { meet(v, { quietly: true }); crowd.adopt(v); crowd.card(v, { ...fishCard(book.get(v.key)), come: true, title: book.get(v.key).streak > 1 ? `${v.name} · 连着来了 ${book.get(v.key).streak} 天` : v.name }); if (!hide) pushComment(v.name, text, isSelf); return; }
   meet(v, { quietly: Boolean(m) });
   const way = m ? null : steerOf(plain); if (way) { wayWord(v, way); if (!hide) pushComment(v.name, text, isSelf); return; }
@@ -1119,7 +1150,7 @@ function frame(ts) {
   tickSeats();
   tickHalf(dt);
   answerAsk();
-  playLater(dt); playFeeds(dt); playGains(dt);
+  playLater(dt); playFeeds(dt); playGains(dt); tickGarden(dt);
   tickBoss(); tickBoard(dt);
   if (!PROD && !state.selfMet && state.time > 2.5 && stage.assetsReady && bookReady && quietNow()) { state.selfMet = true; const v = { key: 'self', name: '我' }; if (book.get('self')) crowd.card(v, welcomeBack(meet(v, { quietly: true })), 0.2); } // 演示页：上次养的鱼还认得你
   if ((bookIn -= dt) <= 0) { bookIn = 30; saveBook(); }
@@ -1127,6 +1158,10 @@ function frame(ts) {
   crowd.tick(dt);
   hud.tick(dt);
   if (state.brandOff !== (duel.phase !== 'calm' && duel.phase !== 'away' || Boolean(state.half))) $('brand-chip').classList.toggle('away', state.brandOff = !state.brandOff);
+  { // 冠名那行小字：基地名字和水草进度轮着来，两样货都一直在画面上
+    const t = state.time % 14 < 7 ? state.brand ?? $('input-brand-text').value : garden.blooming ? `蚯蚓粪养的${GRASS()}，${stage.realm === 'marine' ? '长满了' : '开花了'}` : `蚯蚓粪养${GRASS()} ${garden.n}/${garden.goal} · 发「施肥」`;
+    if (t !== state.brandNow) $('brand-chip').textContent = state.brandNow = t;
+  }
   sfx.ambient(dt, stage.world.above);
   const tInfo = stage.getActiveTension();
   sfx.tickTension(dt, tInfo.tension, tInfo.active && tInfo.phase !== 'bite' && !tensionOff());

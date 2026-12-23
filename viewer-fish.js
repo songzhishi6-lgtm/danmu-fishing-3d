@@ -3,9 +3,9 @@
  * 鱼的总数不变，只是换主人；十分钟不说话就让给别人，但鱼记在养鱼簿里（fish-book.js），回来还是原来那条、原来那么大。发鱼名换鱼种，发「转圈」「打招呼」「追」「看镜头」鱼会照做，发「去3号」就游去那片水。
  * 没人认领的人机鱼也会互相说两句（chat），话少、字小，不抢观众的。
  */
-import { screenText } from './gateway/live-events.js?v=34';
-import { FISH_SPECIES } from './fish-stage.js?v=34';
-import { jin } from './fish-book.js?v=34';
+import { screenText } from './gateway/live-events.js?v=35';
+import { FISH_SPECIES } from './fish-stage.js?v=35';
+import { jin } from './fish-book.js?v=35';
 
 const FONT = '"PingFang SC","Microsoft YaHei",sans-serif';
 const IDLE = 600, TALK = 4.8, MAX_BUBBLES = 6;

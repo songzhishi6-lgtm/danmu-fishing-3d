@@ -74,7 +74,7 @@
         <input id="r-text" maxlength="60" placeholder="说了别的话，抄在这里，回车发送" aria-label="观众说的话" />
         <button id="r-send">发送</button>
       </div>
-      <div class="row"><small>还发了</small><button data-r="我的鱼">我的鱼</button><button data-r="拉">拉</button><button data-r="冲">冲</button><button data-r="咬">咬</button><button data-r="鱼">鱼</button><button data-r="1">1 号钓位</button><button data-r="2">2</button><button data-r="3">3</button><button data-r="4">4</button></div>
+      <div class="row"><small>还发了</small><button data-r="施肥">施肥</button><button data-r="我的鱼">我的鱼</button><button data-r="拉">拉</button><button data-r="冲">冲</button><button data-r="咬">咬</button><button data-r="鱼">鱼</button><button data-r="1">1 号钓位</button><button data-r="2">2</button><button data-r="3">3</button><button data-r="4">4</button></div>
       <div class="row"><small>指挥鱼</small><button data-r="左">← 左</button><button data-r="右">→ 右</button><button data-r="上">↑ 上</button><button data-r="下">↓ 下</button><button data-r="前">前（游近）</button><button data-r="后">后（游远）</button></div>
       <div class="row"><small>送了礼</small><button data-rg="小心心,1">小心心、玫瑰</button><button data-rg="小心心,10">×10</button><button data-rg="棒棒糖,1">棒棒糖、啤酒</button><button data-rg="墨镜,1">墨镜、跑车</button><button data-rg="小龙虾,1">小龙虾</button></div>
       <p id="r-note" role="status"></p>
@@ -92,7 +92,7 @@
       <div class="row"><small>站队</small><button data-c="鱼">鱼（当鱼）</button><button data-c="钓手">钓手</button><button data-c="1">1 号钓位</button><button data-c="2">2</button><button data-c="3">3</button><button data-c="4">4</button></div>
       <div class="row"><small>对决</small><button data-c="拉">拉（帮钓手）</button><button data-c="冲">冲（帮鱼）</button><button data-c="咬">咬（鱼主人上场）</button><button data-c="跑">跑（鱼主人溜走）</button></div>
       <div class="row"><small>指挥鱼</small><button data-c="左">← 左</button><button data-c="右">→ 右</button><button data-c="上">↑ 上</button><button data-c="下">↓ 下</button><button data-c="前">前（游近）</button><button data-c="后">后（游远）</button></div>
-      <div class="row"><small>平时</small><button data-c="喂">喂（养自己的鱼）</button><button data-c="我的鱼">我的鱼</button><button data-c="锦鲤">锦鲤</button><button data-c="草鱼">草鱼</button><button data-c="转圈">转圈</button><button data-c="蚯蚓怎么卖">蚯蚓怎么卖</button><button data-c="蚯蚓粪多少钱">蚯蚓粪多少钱</button></div>
+      <div class="row"><small>平时</small><button data-c="喂">喂（养自己的鱼）</button><button data-c="施肥">施肥（养水草）</button><button data-c="我的鱼">我的鱼</button><button data-c="锦鲤">锦鲤</button><button data-c="草鱼">草鱼</button><button data-c="转圈">转圈</button><button data-c="蚯蚓怎么卖">蚯蚓怎么卖</button><button data-c="蚯蚓粪多少钱">蚯蚓粪多少钱</button></div>
       <div class="row"><small>礼物</small><button data-g="小心心,1">红蚯蚓</button><button data-g="小心心,10">红蚯蚓 ×10</button><button data-g="棒棒糖,1">打重窝</button><button data-g="墨镜,1">金竿特效</button><button data-g="小龙虾,1">小龙虾</button></div>
       <div class="row"><small>其他</small><button data-t="like">点赞 ×10</button><button data-t="enter">进直播间</button><button data-t="follow">关注</button><button data-t="share">分享</button><button id="busy" aria-pressed="false">自动热场</button></div>
     </details>
@@ -118,7 +118,7 @@
   <script>
     const $ = (id) => document.getElementById(id);
     const NAMES = ['黔山钓叟', '小七爱钓鱼', '夜钓阿伟', '不空军不回家', '芒果冰', '老周的鱼竿', '水库守夜人', '一只橘猫', '钓鱼佬小陈', '晚风', '苗岭阿妹', '七星漂', '菜园子张姐', '江边老李', '喝茶的鱼'];
-    const LINES = ['这水也太真了', '喂', '喂', '喂', '左', '右', '上', '左上', '前', '往右游', '后', '下', '我的鱼', '锦鲤', '刚进来，这是游戏吗', '鱼', '3', '哈哈哈那条好肥', '转圈', '钓手', '老板蚯蚓怎么卖', '草鱼', '2', '咬', '好解压', '鲫鱼', '1', '这光影绝了', '4', '黄辣丁', '蚯蚓粪能种菜吗', '鱼'];
+    const LINES = ['这水也太真了', '喂', '喂', '喂', '施肥', '施肥', '施肥', '左', '右', '上', '左上', '前', '往右游', '后', '下', '我的鱼', '锦鲤', '刚进来，这是游戏吗', '鱼', '3', '哈哈哈那条好肥', '转圈', '钓手', '老板蚯蚓怎么卖', '草鱼', '2', '咬', '好解压', '鲫鱼', '1', '这光影绝了', '4', '黄辣丁', '蚯蚓粪能种菜吗', '鱼'];
     const SHOUT = { a: ['拉', '拉', '拉拉拉', '稳住', '收线'], f: ['冲', '冲', '冲冲冲', '快跑', '甩掉它'] }; // 一半人帮钓手，一半人帮鱼
     const pick = (a) => a[Math.floor(Math.random() * a.length)];
     let seq = Date.now(), lastName = '';

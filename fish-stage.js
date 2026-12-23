@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { loadFish, createFish, fishStats } from './vendor/fish-kit/fish-kit.js';
-import { WaterWorld, SPOT_X } from './world/water-world.js?v=34';
-import { Tackle } from './world/tackle.js?v=34';
-import { GiftFx } from './world/gift-fx.js?v=34';
-import { WATER_Y as WATER_TOP_Y } from './world/glsl.js?v=34'; // 真实水面高度
+import { WaterWorld, SPOT_X } from './world/water-world.js?v=35';
+import { Tackle } from './world/tackle.js?v=35';
+import { GiftFx } from './world/gift-fx.js?v=35';
+import { WATER_Y as WATER_TOP_Y } from './world/glsl.js?v=35'; // 真实水面高度
 
 // ==================== 1. 全 27 款着色器 3D 鱼种（7 款国产贵州淡水主力 + 20 款 fish-kit 海洋图库） ====================
 export const FISH_SPECIES = [
